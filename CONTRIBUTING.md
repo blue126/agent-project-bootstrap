@@ -102,9 +102,9 @@ profile 拒绝不明 bypass、模糊范围或冲突的检查生产者；应先�
 
 用户不再 clone 本仓库，而是运行发布资产里的 `install.sh`。仓库中的 `install.sh` 是带占位符的未发布副本，直接运行会拒绝下载。发布步骤：
 
-1. 在 main 上完成合并并通过 CI 后，打 `vMAJOR.MINOR.PATCH` 标签并推送（需要单独授权）。
+1. 在 main 上完成合并并通过 CI 后，打 `vMAJOR.MINOR.PATCH` 标签并推送（需要单独授权）。发布工作流会拒绝不在 main 上、或 `self-ci-gates.json` 要求的检查未成功的提交。
 2. `.github/workflows/release.yml` 运行 `scripts/build-release.sh <tag> <dir>`：用 `git archive` 生成 `agent-project-bootstrap-<tag>.tar.gz`，把标签、提交 SHA 和压缩包 SHA-256 写入 `install.sh`，然后创建 GitHub Release 并上传两个资产。
-3. 用户命令 `curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash` 自动指向最新 Release；压缩包校验失败或标签被移动时启动器拒绝运行。
+3. 用户命令 `curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash` 自动指向最新 Release；压缩包校验失败时启动器拒绝运行。Curated Skills 按发布提交的完整 SHA 安装，`skills-lock.json` 记录该 SHA，rehydrate 按它恢复。
 
 本地验证启动器时不要发布，使用测试覆盖：
 

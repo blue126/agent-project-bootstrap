@@ -98,11 +98,20 @@ grep -q 'checksum mismatch' "${work}/bad.log" || fail "checksum message missing"
 (cd "${project}" && "${clean_env[@]}" PATH="${bin}:${PATH}" TMPDIR="${tmp}" MOCK_ARCHIVE="${archive}" \
   bash "${built}" --script rehydrate --help </dev/null) | grep -q 'Usage: scripts/rehydrate.sh' \
   || fail "--script rehydrate did not run"
-status=0
-(cd "${project}" && "${clean_env[@]}" PATH="${bin}:${PATH}" TMPDIR="${tmp}" MOCK_ARCHIVE="${archive}" \
-  bash "${built}" --script ../evil </dev/null) >/dev/null 2>&1 || status=$?
-[[ "${status}" -eq 2 ]] || fail "--script accepted a path"
+for name in ../evil link-skills build-release; do
+  status=0
+  (cd "${project}" && "${clean_env[@]}" PATH="${bin}:${PATH}" TMPDIR="${tmp}" MOCK_ARCHIVE="${archive}" \
+    bash "${built}" --script "${name}" </dev/null) >/dev/null 2>&1 || status=$?
+  [[ "${status}" -eq 2 ]] || fail "--script accepted ${name}"
+done
 [[ "$(leftovers "${tmp}")" -eq 0 ]] || fail "temporary directory left after --script"
+
+# A published launcher ignores the offline-test source override and still
+# downloads and verifies its pinned archive.
+(cd "${project}" && "${clean_env[@]}" PATH="${bin}:${PATH}" TMPDIR="${tmp}" MOCK_ARCHIVE="${archive}" \
+  BOOTSTRAP_INTEGRATION_TESTING=1 AGENT_BOOTSTRAP_SOURCE="${work}/does-not-exist" \
+  bash "${built}" --script rehydrate --help </dev/null) | grep -q 'Usage: scripts/rehydrate.sh' \
+  || fail "published launcher honoured the test source override"
 
 # 6. Self-references outside a checkout point at the release, never at repo_root.
 check_source() {
@@ -115,12 +124,21 @@ check_source() {
     toolkit_command rehydrate
     toolkit_command bootstrap'
 }
-released="$(check_source AGENT_BOOTSTRAP_VERSION=v9.9.9 AGENT_BOOTSTRAP_EPHEMERAL=1)"
-expected="https://github.com/blue126/agent-project-bootstrap/tree/v9.9.9
+released="$(check_source AGENT_BOOTSTRAP_VERSION=v9.9.9 AGENT_BOOTSTRAP_COMMIT=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee AGENT_BOOTSTRAP_EPHEMERAL=1)"
+expected="https://github.com/blue126/agent-project-bootstrap/tree/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/download/v9.9.9/install.sh | bash -s -- --update
 curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/download/v9.9.9/install.sh | bash -s -- --script rehydrate
 curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/download/v9.9.9/install.sh | bash"
 [[ "${released}" == "${expected}" ]] || fail "release self-references: ${released}"
+# A release without a full commit pin must not reach the Skills installer.
+for pin in "" v9.9.9 "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"; do
+  if "${clean_env[@]}" AGENT_BOOTSTRAP_VERSION=v9.9.9 AGENT_BOOTSTRAP_COMMIT="${pin}" bash -c '
+      repo_root=/nonexistent
+      source "'"${repo_root}"'/scripts/lib/toolkit-source.sh"
+      verify_toolkit_skills_ref' 2>/dev/null; then
+    fail "verify_toolkit_skills_ref accepted commit pin '${pin}'"
+  fi
+done
 checkout="$(check_source)"
 [[ "${checkout}" == "/tmp/agent-project-bootstrap.deleted"* ]] || fail "checkout should use its own path: ${checkout}"
 

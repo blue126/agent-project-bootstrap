@@ -116,12 +116,59 @@ import sys
 print('  cd ' + shlex.quote(sys.argv[1]) + ' && ' + shlex.join(sys.argv[2:]))
 PY
 }
+# Distinct refs recorded in skills-lock.json for Skills from this toolkit's
+# GitHub repository, one per line. Local-path entries carry no ref.
+# shellcheck disable=SC2154  # toolkit_repository comes from toolkit-source.sh
+recorded_toolkit_refs() {
+  python3 -B - "${target_dir}/skills-lock.json" "${toolkit_repository}" <<'LOCK'
+import json
+import re
+import sys
+from pathlib import Path
+path, repository = Path(sys.argv[1]), sys.argv[2].lower()
+try:
+    data = json.loads(path.read_text())
+except (OSError, ValueError):
+    raise SystemExit(0)
+refs = set()
+def walk(node):
+    if isinstance(node, dict):
+        source = ' '.join(str(node.get(k, '')) for k in ('source', 'sourceUrl')).lower()
+        ref = node.get('ref')
+        if repository in source and isinstance(ref, str) and re.fullmatch(r'[0-9A-Za-z._-]+', ref):
+            refs.add(ref)
+        for value in node.values():
+            walk(value)
+    elif isinstance(node, list):
+        for value in node:
+            walk(value)
+walk(data)
+for ref in sorted(refs):
+    print(ref)
+LOCK
+}
 pending=false
 if [[ "${curated_skills}" == install ]]; then
   pending=true
   echo
   echo "Curated Skills restore pending. Run in your own terminal:"
-  print_command npx skills@1.5.23 add "$(toolkit_skills_source)" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+  # Restore the revision the project recorded, not whichever release is
+  # running now: skills-lock.json keeps the ref each Curated Skill came from.
+  recorded_refs=()
+  while IFS= read -r ref; do
+    [[ -z "${ref}" ]] || recorded_refs+=("${ref}")
+  done < <(recorded_toolkit_refs)
+  if [[ ${#recorded_refs[@]} -gt 0 ]]; then
+    for ref in "${recorded_refs[@]}"; do
+      # shellcheck disable=SC2154
+      print_command npx skills@1.5.23 add "https://github.com/${toolkit_repository}/tree/${ref}" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+    done
+  else
+    print_command npx skills@1.5.23 add "$(toolkit_skills_source)" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+    if [[ -n "${AGENT_BOOTSTRAP_COMMIT:-}" ]]; then
+      echo "  skills-lock.json records no revision for these Skills; this installs ${AGENT_BOOTSTRAP_VERSION:-the running release}, which may differ from the original."
+    fi
+  fi
 fi
 
 if [[ "${superpowers}" == install ]]; then

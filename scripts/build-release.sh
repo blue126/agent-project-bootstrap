@@ -26,6 +26,8 @@ commit="$(git -C "${repo_root}" rev-parse --verify "refs/tags/${tag}^{commit}")"
 }
 
 mkdir -p "${out_dir}"
+# git -C resolves relative paths against the toolkit, so pin the caller's meaning.
+out_dir="$(cd "${out_dir}" && pwd)"
 archive="${out_dir}/agent-project-bootstrap-${tag}.tar.gz"
 git -C "${repo_root}" archive --format=tar.gz --prefix="agent-project-bootstrap-${tag}/" -o "${archive}" "${commit}"
 

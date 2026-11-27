@@ -11,29 +11,23 @@
 toolkit_repository="blue126/agent-project-bootstrap"
 
 # Source for `npx skills add`. The Skills CLI records it in skills-lock.json.
+# Releases use the exact commit install.sh was built from: the Skills CLI
+# clones a 40-character SHA directly, so neither a same-named branch nor a
+# moved tag can substitute different content, and the lock records that SHA.
 toolkit_skills_source() {
-  if [[ -n "${AGENT_BOOTSTRAP_VERSION:-}" ]]; then
-    printf 'https://github.com/%s/tree/%s\n' "${toolkit_repository}" "${AGENT_BOOTSTRAP_VERSION}"
+  if [[ -n "${AGENT_BOOTSTRAP_COMMIT:-}" ]]; then
+    printf 'https://github.com/%s/tree/%s\n' "${toolkit_repository}" "${AGENT_BOOTSTRAP_COMMIT}"
   else
     printf '%s\n' "${repo_root}"
   fi
 }
 
-# Confirm the release tag still resolves to the commit install.sh was built
-# from before handing the tag to the Skills CLI. No-op for a local checkout.
+# A release run must carry a full commit SHA before any Skills install; a
+# local checkout installs from itself and needs nothing.
 verify_toolkit_skills_ref() {
-  [[ -n "${AGENT_BOOTSTRAP_VERSION:-}" ]] || return 0
-  if [[ -z "${AGENT_BOOTSTRAP_COMMIT:-}" ]]; then
-    echo "AGENT_BOOTSTRAP_COMMIT is not set; cannot verify ${AGENT_BOOTSTRAP_VERSION}" >&2
-    return 1
-  fi
-  local refs resolved
-  refs="$(git ls-remote "https://github.com/${toolkit_repository}.git" \
-    "refs/tags/${AGENT_BOOTSTRAP_VERSION}" "refs/tags/${AGENT_BOOTSTRAP_VERSION}^{}")" || refs=""
-  resolved="$(printf '%s\n' "${refs}" | awk '/\^\{\}$/ { print $1; exit }')"
-  [[ -n "${resolved}" ]] || resolved="$(printf '%s\n' "${refs}" | awk 'NR == 1 { print $1 }')"
-  if [[ "${resolved}" != "${AGENT_BOOTSTRAP_COMMIT}" ]]; then
-    echo "${toolkit_repository} ${AGENT_BOOTSTRAP_VERSION} resolved to '${resolved:-missing}', expected ${AGENT_BOOTSTRAP_COMMIT}" >&2
+  [[ -n "${AGENT_BOOTSTRAP_VERSION:-}${AGENT_BOOTSTRAP_COMMIT:-}" ]] || return 0
+  if [[ ! "${AGENT_BOOTSTRAP_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Release ${AGENT_BOOTSTRAP_VERSION:-unknown} has no valid commit pin ('${AGENT_BOOTSTRAP_COMMIT:-}'); refusing to install its Skills" >&2
     return 1
   fi
 }

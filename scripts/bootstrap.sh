@@ -764,8 +764,9 @@ if [[ "${repository_skills_mode}" == install ]]; then
   if [[ "${workflow}" == github-workflow ]]; then
     echo "github-workflow is active; select it in the Curated Skills selector unless it is already available in another approved scope."
   fi
-  # A release run installs from the pinned tag so skills-lock.json records a
-  # durable source instead of the temporary directory; a checkout uses itself.
+  # A release run installs from the exact release commit so skills-lock.json
+  # records a durable, immutable source instead of the temporary directory; a
+  # checkout installs from itself.
   verify_toolkit_skills_ref || exit 1
   toolkit_source="$(toolkit_skills_source)"
   (

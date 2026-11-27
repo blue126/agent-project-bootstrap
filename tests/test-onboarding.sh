@@ -173,7 +173,11 @@ exec {shlex.quote(self.real_git)} "$@"
 [[ "${{@: -1}}" == {shlex.quote(install_url)} ]] || {{ echo "unexpected curl: $*" >&2; exit 93; }}
 cat {shlex.quote(str(self.toolkit / 'install.sh'))}
 ''')
-        self.env.update(BOOTSTRAP_INTEGRATION_TESTING='1', AGENT_BOOTSTRAP_SOURCE=str(self.toolkit))
+        # Simulate a published release: the unreleased template keeps these
+        # preset values when it runs from a local source.
+        self.release_commit = 'a' * 40
+        self.env.update(BOOTSTRAP_INTEGRATION_TESTING='1', AGENT_BOOTSTRAP_SOURCE=str(self.toolkit),
+                        AGENT_BOOTSTRAP_VERSION='v9.9.9', AGENT_BOOTSTRAP_COMMIT=self.release_commit)
         launch = ['bash', '-c', commands[-1]]
         self.assertNotIn('--target', commands[-1])
         return commands, launch
@@ -202,6 +206,9 @@ cat {shlex.quote(str(self.toolkit / 'install.sh'))}
         self.assertIn('本地配置就绪，待客户端加载确认', text)
         self.assertIn('本次在本地完成', text)
         self.assertEqual([c['cwd'] for c in self.calls()], [str(self.target), str(self.target)])
+        release_source = f'https://github.com/blue126/agent-project-bootstrap/tree/{self.release_commit}'
+        self.assertEqual([c['argv'][:3] for c in self.calls()],
+                         [['skills@1.5.23', 'add', release_source]] * 2)
         self.assertTrue((self.target / '.claude/skills/github-workflow/SKILL.md').is_file())
         self.assertTrue((self.target / '.claude/skills/example/SKILL.md').is_file())
         self.assertTrue((self.target / '.git').is_dir())

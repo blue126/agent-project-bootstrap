@@ -22,12 +22,33 @@ main() {
   local tarball_sha256="__AGENT_BOOTSTRAP_TARBALL_SHA256__"
   local source_override=""
 
-  if [[ "${BOOTSTRAP_INTEGRATION_TESTING:-}" == 1 && -n "${AGENT_BOOTSTRAP_SOURCE:-}" ]]; then
-    source_override="${AGENT_BOOTSTRAP_SOURCE}"
-  elif [[ "${version}" == __* ]]; then
-    echo "This install.sh is an unreleased copy. Use the release URL:" >&2
-    echo "  curl -fsSL https://github.com/${repository}/releases/latest/download/install.sh | bash" >&2
-    exit 2
+  # `--script NAME [ARG...]` runs another user-facing toolkit script instead of
+  # the wizard. Only scripts that leave nothing pointing into the temporary
+  # directory are allowed; link-skills, for example, would create dangling links.
+  local entry="bootstrap"
+  if [[ "${1:-}" == --script ]]; then
+    case "${2:-}" in
+      rehydrate|configure-git-ignore|create-github|configure-github|configure-validation|\
+      check-governance-readiness|set-governance-safe-mode|install-repo-validation-caller)
+        entry="$2"; shift 2 ;;
+      *)
+        echo "--script supports: rehydrate, configure-git-ignore, create-github, configure-github," >&2
+        echo "  configure-validation, check-governance-readiness, set-governance-safe-mode," >&2
+        echo "  install-repo-validation-caller" >&2
+        exit 2 ;;
+    esac
+  fi
+
+  if [[ "${version}" == __* ]]; then
+    # Only the unreleased template accepts a local source, for offline tests.
+    # A published launcher always downloads and verifies its pinned archive.
+    if [[ "${BOOTSTRAP_INTEGRATION_TESTING:-}" == 1 && -n "${AGENT_BOOTSTRAP_SOURCE:-}" ]]; then
+      source_override="${AGENT_BOOTSTRAP_SOURCE}"
+    else
+      echo "This install.sh is an unreleased copy. Use the release URL:" >&2
+      echo "  curl -fsSL https://github.com/${repository}/releases/latest/download/install.sh | bash" >&2
+      exit 2
+    fi
   fi
 
   local tool
@@ -39,6 +60,11 @@ main() {
   export TMPDIR="${TMPDIR:-/tmp}"
   work_dir="$(mktemp -d "${TMPDIR%/}/agent-project-bootstrap.XXXXXX")"
   trap 'rm -rf "${work_dir}"' EXIT
+  # Ctrl-C and a closed terminal reach the wizard too, so the launcher exits
+  # and cleans up with it. A SIGTERM sent to the launcher alone is handled only
+  # after the foreground wizard exits: running the wizard in the background to
+  # forward it would make the wizard ignore Ctrl-C in a non-interactive shell.
+  trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
   mkdir "${work_dir}/toolkit"
@@ -67,14 +93,6 @@ main() {
     tar -xzf "${archive}" -C "${work_dir}/toolkit" --strip-components=1
   fi
 
-  # `--script NAME [ARG...]` runs another user-facing toolkit script, such as
-  # rehydrate or configure-validation, instead of the bootstrap wizard.
-  local entry="bootstrap"
-  if [[ "${1:-}" == --script ]]; then
-    [[ $# -ge 2 && "$2" =~ ^[a-z][a-z-]*$ ]] || { echo "--script requires a toolkit script name" >&2; exit 2; }
-    entry="$2"
-    shift 2
-  fi
   local -a entry_command=()
   if [[ -x "${work_dir}/toolkit/scripts/${entry}.sh" ]]; then
     entry_command=("${work_dir}/toolkit/scripts/${entry}.sh")
@@ -85,6 +103,8 @@ main() {
     exit 1
   fi
 
+  # Offline tests may preset these to simulate a release; a published
+  # launcher always exports its own baked values.
   if [[ -z "${source_override}" ]]; then
     export AGENT_BOOTSTRAP_VERSION="${version}"
     export AGENT_BOOTSTRAP_COMMIT="${commit}"
