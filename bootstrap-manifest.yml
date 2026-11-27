@@ -96,9 +96,9 @@ governance:
 
 skills:
   label: Curated Skills
-  installer: npx skills@1.5.23 add <path-to-this-checkout>
+  installer: npx skills@1.5.23 add https://github.com/blue126/agent-project-bootstrap/tree/<release-tag>
   cli_version: 1.5.23
-  install_from: local_checkout
+  install_from: pinned_release_tag  # a local checkout installs from itself
   interactive: true
   default: prompt
   non_interactive_requires_explicit_choice: true

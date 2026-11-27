@@ -46,20 +46,22 @@ running_under_agent=false
 
 # shellcheck disable=SC1091
 source "${repo_root}/scripts/lib/agent-environment.sh"
+# shellcheck disable=SC1091
+source "${repo_root}/scripts/lib/toolkit-source.sh"
 if is_agent_environment; then
   running_under_agent=true
 fi
 
 usage() {
   cat <<'EOF'
-Start here (see README for prerequisites and obtaining the toolkit):
-  git clone https://github.com/blue126/agent-project-bootstrap.git "$HOME/agent-project-bootstrap"
-  cd /path/to/your-project
-  "$HOME/agent-project-bootstrap/scripts/bootstrap.sh"
+Start here (see README for prerequisites). From YOUR project directory:
+  curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash
 
-Reuse an existing toolkit checkout; do not overwrite it. Run the script from
-YOUR project, not the toolkit checkout. With no arguments, the wizard targets
-the current working directory and displays that path before you start.
+The launcher runs the pinned release from a temporary directory and removes it
+afterwards; nothing is installed outside your project. With no arguments, the
+wizard targets the current working directory and displays that path before you
+start. Pass options after `bash -s --`, for example:
+  curl -fsSL .../install.sh | bash -s -- --update
 Use --target DIR only to initialize a different directory.
 
 Explicit/advanced options:
@@ -762,11 +764,13 @@ if [[ "${repository_skills_mode}" == install ]]; then
   if [[ "${workflow}" == github-workflow ]]; then
     echo "github-workflow is active; select it in the Curated Skills selector unless it is already available in another approved scope."
   fi
-  # Install from this checkout. The source repository is private, so the URL
-  # form needs gh/SSH credentials and can also lag behind local edits.
+  # A release run installs from the pinned tag so skills-lock.json records a
+  # durable source instead of the temporary directory; a checkout uses itself.
+  verify_toolkit_skills_ref || exit 1
+  toolkit_source="$(toolkit_skills_source)"
   (
     cd "${target_dir}"
-    npx "skills@${skills_cli_version}" add "${repo_root}" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+    npx "skills@${skills_cli_version}" add "${toolkit_source}" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
   )
 fi
 
@@ -791,14 +795,22 @@ if [[ "${update_mode}" == true ]]; then
   if [[ ${#preserved_files[@]} -gt 0 ]]; then
     echo "Left alone (changed since bootstrap wrote them, or written before this project recorded hashes):"
     printf '  %s\n' "${preserved_files[@]}"
-    echo "Compare with: diff ${target_dir}/<file> ${repo_root}/<template>"
-    echo "Re-run with --force to replace them."
+    if [[ "${AGENT_BOOTSTRAP_EPHEMERAL:-}" == 1 ]]; then
+      echo "Compare with the release copy at https://github.com/${toolkit_repository}/tree/${AGENT_BOOTSTRAP_VERSION:-main}"
+    else
+      echo "Compare with: diff ${target_dir}/<file> ${repo_root}/<template>"
+    fi
+    echo "Re-run with --force to replace them: $(toolkit_command bootstrap --target "${target_dir}" --update --force)"
   fi
 fi
 
 echo "Initialized Agent project policy in ${target_dir}"
 echo "Git asset policy installed; instruction references and ignore rules still require review."
-echo "Preview: python3 ${repo_root}/scripts/configure-git-ignore.py --project \"${target_dir}\""
+if [[ "${AGENT_BOOTSTRAP_EPHEMERAL:-}" == 1 ]]; then
+  echo "Preview: rerun the wizard from the project directory; it shows the reviewed ignore-rule diff before writing."
+else
+  echo "Preview: python3 ${repo_root}/scripts/configure-git-ignore.py --project \"${target_dir}\""
+fi
 echo "Policy installation does not verify staging, secret scanning, or first publication."
 echo "Selected workflow: ${workflow}"
 if [[ "${create_github}" == false ]] && ! git -C "${target_dir}" remote get-url origin >/dev/null 2>&1; then

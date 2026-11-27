@@ -20,13 +20,13 @@ Supported client applications are `codex`, `opencode`, and `claude-code`. Codex 
 
 When a user makes a generic bootstrap request without already specifying every choice, do not choose for them and do not recreate the installer as a chat questionnaire. In particular, do not ask the user to reply with a custom configuration string such as `workflow=..., repo-skills=...`.
 
-Instead, guide the user through the README quick start: acquire the toolkit first (reuse an existing checkout without overwriting it), enter their own project root, then run the interactive command. With the README's example checkout location:
+Instead, guide the user through the README quick start: enter their own project root, then run the one-line launcher. It runs the pinned release from a temporary directory and removes it afterwards; no toolkit checkout is needed:
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash
 ```
 
-The default target is the current working directory, not the toolkit directory. Omit `--target` on the primary path; use `--target DIR` only for a different project. If the toolkit lives elsewhere, use its verified script path rather than presenting an unexplained placeholder. Confirm the displayed target path before starting, then wait for the user's result. Do not route a full project-bootstrap request to the Skills-only installer.
+The default target is the current working directory, not the toolkit directory. Omit `--target` on the primary path; use `--target DIR` only for a different project. Pass further options after `bash -s --`; run other user-facing toolkit scripts with `bash -s -- --script NAME`. Confirm the displayed target path before starting, then wait for the user's result. Do not route a full project-bootstrap request to the Skills-only installer.
 
 Explain local-first stateless onboarding: introduction, explicit client selection, workflow choice, workflow and optional Skills installation, project policy and local Git setup, then local readiness and first-task instructions. GitHub/CI/review/protection are an optional continuation after the local summary, not prerequisites for starting work. Even an existing GitHub origin must not be contacted before collaboration opt-in. A later run rechecks project state; it does not restore a wizard position. Describe effects before mutations; do not claim the source checkout already has components installed or that local entry files prove client-session loading.
 

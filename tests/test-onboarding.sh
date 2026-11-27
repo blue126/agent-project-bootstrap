@@ -2,6 +2,7 @@
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 -B - "${repo_root}" <<'PY'
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 
@@ -73,9 +75,12 @@ exec {shlex.quote(self.real_git)} "$@"
     def tty(self, answers, expected=0, extra=(), cwd=None, argv=None):
         master, slave = pty.openpty()
         invocation = ['bash', str(script), '--target', str(self.target), *extra] if argv is None else argv
+        # Make the PTY the controlling terminal, as in a real terminal session,
+        # so /dev/tty works for the curl | bash launcher.
         process = subprocess.Popen(invocation, cwd=cwd,
                                    stdin=slave, stdout=slave, stderr=slave, env=self.env,
-                                   start_new_session=True)
+                                   start_new_session=True,
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(slave)
         transcript, cursor = b'', 0
         deadline = time.monotonic() + 45
@@ -129,15 +134,16 @@ exec {shlex.quote(self.real_git)} "$@"
         return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
     def readme_toolkit_fixture(self, readme_name='README.md'):
-        # Simulate a downloaded candidate distribution, not a published release.
-        # This offline regression never fetches packages or runs native installers.
+        # Simulate the published release offline: a mock curl serves this
+        # checkout's install.sh, which runs a copied candidate distribution.
+        # This regression never fetches packages or runs native installers.
         source = Path(os.environ.get('BOOTSTRAP_JOURNEY_SOURCE', str(root))).resolve()
         translations = {
             'README.md': ('## Quick start: initialize a project', '## Only want to install Skills?',
                           ('target defaults to the current working directory',
-                           'toolkit directory and your project directory are different', 'already exists')),
+                           'You do not clone or keep the toolkit', 'already exists')),
             'README.zh-CN.md': ('## 快速开始：初始化项目', '## 只想安装 Skills？',
-                                ('默认目标就是当前工作目录', '工具目录和项目目录不是一回事', '已经存在')),
+                                ('默认目标就是当前工作目录', '不需要 clone 或保留工具仓库', '已存在')),
         }
         start_heading, skills_heading, explanations = translations[readme_name]
         readme = (source / readme_name).read_text()
@@ -150,35 +156,43 @@ exec {shlex.quote(self.real_git)} "$@"
         self.assertLess(readme.index(start_heading), readme.index(skills_heading))
         quickstart = readme.split(start_heading + '\n', 1)[1].split('\n## ', 1)[0]
         commands = re.findall(r'```bash\n(.*?)\n```', quickstart, re.S)
+        install_url = 'https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh'
         self.assertEqual(commands, [
-            'git clone https://github.com/blue126/agent-project-bootstrap.git "$HOME/agent-project-bootstrap"',
             'mkdir "$HOME/my-agent-project"', 'cd "$HOME/my-agent-project"',
-            'cd "/path/to/your/project"', '"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"'])
+            'cd "/path/to/your/project"', f'curl -fsSL {install_url} | bash'])
         for explanation in explanations:
             self.assertIn(explanation, quickstart)
-        self.toolkit = self.base / 'agent-project-bootstrap'
+        self.toolkit = self.base / 'release'
         self.toolkit.mkdir()
-        # Keep a separate toolkit Git repository, as a clone would have. No
-        # commits or remote operations are needed for this acquisition fixture.
-        subprocess.run(['git', 'init', '-q', str(self.toolkit)], env=self.env, check=True)
-        subprocess.run(['git', '-C', str(self.toolkit), 'remote', 'add', 'origin',
-                        'https://github.com/blue126/agent-project-bootstrap.git'], env=self.env, check=True)
         for directory in ('scripts', 'templates', 'policies', 'skills', 'integrations'):
             shutil.copytree(source / directory, self.toolkit / directory,
                             ignore=shutil.ignore_patterns('__pycache__', '.venv', 'node_modules'))
-        for name in ('README.md', 'README.zh-CN.md', 'bootstrap-manifest.yml'):
+        for name in ('README.md', 'README.zh-CN.md', 'bootstrap-manifest.yml', 'install.sh'):
             shutil.copy2(source / name, self.toolkit / name)
-        launch = [arg.replace('$HOME', self.env['HOME']) for arg in shlex.split(commands[-1])]
-        self.assertEqual(launch, [str(self.toolkit / 'scripts/bootstrap.sh')])
-        self.assertNotIn('--target', launch)
+        self.mock('curl', f'''
+[[ "${{@: -1}}" == {shlex.quote(install_url)} ]] || {{ echo "unexpected curl: $*" >&2; exit 93; }}
+cat {shlex.quote(str(self.toolkit / 'install.sh'))}
+''')
+        self.env.update(BOOTSTRAP_INTEGRATION_TESTING='1', AGENT_BOOTSTRAP_SOURCE=str(self.toolkit))
+        launch = ['bash', '-c', commands[-1]]
+        self.assertNotIn('--target', commands[-1])
         return commands, launch
+
+    def assert_no_launcher_leftovers(self):
+        self.assertEqual(sorted(p.name for p in self.base.glob('agent-project-bootstrap.*')), [])
+        leaked = str(self.base / 'agent-project-bootstrap.')
+        for path in self.target.rglob('*'):
+            if path.is_symlink():
+                self.assertNotIn(leaked, os.readlink(path))
+            elif path.is_file() and '.git' not in path.parts:
+                self.assertNotIn(leaked.encode(), path.read_bytes(), str(path))
 
     def readme_newcomer_journey(self, readme_name):
         commands, launch = self.readme_toolkit_fixture(readme_name)
         # Run the README's actual mkdir/cd/start semantics against an isolated HOME.
-        mkdir_argv = [arg.replace('$HOME', self.env['HOME']) for arg in shlex.split(commands[1])]
+        mkdir_argv = [arg.replace('$HOME', self.env['HOME']) for arg in shlex.split(commands[0])]
         subprocess.run(mkdir_argv, env=self.env, check=True)
-        self.target = Path(shlex.split(commands[2])[1].replace('$HOME', self.env['HOME']))
+        self.target = Path(shlex.split(commands[1])[1].replace('$HOME', self.env['HOME']))
         self.env['MOCK_TARGET'] = str(self.target)
         toolkit_before = {str(p.relative_to(self.toolkit)): p.read_bytes()
                           for p in self.toolkit.rglob('*') if p.is_file()}
@@ -195,9 +209,7 @@ exec {shlex.quote(self.real_git)} "$@"
         self.assertEqual(subprocess.check_output(['git', '-C', str(self.target), 'remote']), b'')
         self.assertEqual(subprocess.check_output(['git', '-C', str(self.target), 'ls-files']), b'')
         self.assertFalse((self.toolkit / '.agent').exists())
-        self.assertTrue((self.toolkit / '.git').is_dir())
-        self.assertEqual(subprocess.check_output(['git', '-C', str(self.toolkit), 'remote', 'get-url', 'origin']).strip(),
-                         b'https://github.com/blue126/agent-project-bootstrap.git')
+        self.assert_no_launcher_leftovers()
         self.assertEqual(toolkit_before, {str(p.relative_to(self.toolkit)): p.read_bytes()
                                          for p in self.toolkit.rglob('*') if p.is_file()})
 
@@ -218,6 +230,7 @@ exec {shlex.quote(self.real_git)} "$@"
                          b'https://github.com/acme/existing.git')
         self.assertFalse((self.target / 'remote-calls').exists())
         self.assertFalse((self.toolkit / '.agent').exists())
+        self.assert_no_launcher_leftovers()
 
     def test_readme_newcomer_download_to_current_directory_journey(self):
         self.readme_newcomer_journey('README.md')

@@ -67,10 +67,22 @@ assert_contains "${repo_root}/scripts/bootstrap.sh" "skills_cli_version=\"${cli_
 assert_contains "${repo_root}/integrations/superpowers/integration.yml" "npx skills@${cli_version} add"
 assert_contains "${repo_root}/scripts/rehydrate.sh" "npx skills@${cli_version} add"
 
-# Curated Skills install from this checkout: the source repository is private,
-# so the URL form would need credentials and could lag behind local edits.
-# shellcheck disable=SC2016  # the single quotes are the point: match the literal source line
-assert_contains "${repo_root}/scripts/bootstrap.sh" 'npx "skills@${skills_cli_version}" add "${repo_root}"'
+# Curated Skills install from the pinned release tag when run through
+# install.sh, so skills-lock.json never records the temporary directory, and
+# from the checkout itself otherwise. The tag is verified against the commit
+# install.sh was built from before the Skills CLI sees it.
+# shellcheck disable=SC2016  # the single quotes are the point: match the literal source lines
+assert_contains "${repo_root}/scripts/bootstrap.sh" 'npx "skills@${skills_cli_version}" add "${toolkit_source}"'
+# shellcheck disable=SC2016
+assert_contains "${repo_root}/scripts/lib/toolkit-source.sh" 'https://github.com/%s/tree/%s'
+for script in bootstrap.sh onboard.sh; do
+  assert_contains "${repo_root}/scripts/${script}" 'verify_toolkit_skills_ref'
+done
+# shellcheck disable=SC2016
+if grep -n 'skills@[^ ]* add "${repo_root}"' "${repo_root}/scripts/"*.sh; then
+  echo "A Skills install still uses the toolkit directory as its source" >&2
+  exit 1
+fi
 
 observe_sha="$(awk '$1 == "observe_release_sha:" { print $2 }' "${repo_root}/bootstrap-manifest.yml")"
 [[ "${observe_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "Observe runtime is not pinned to a full SHA" >&2; exit 1; }

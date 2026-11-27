@@ -14,6 +14,8 @@ while [[ $# -gt 0 ]]; do
 done
 # shellcheck disable=SC1091
 source "${repo_root}/scripts/lib/agent-environment.sh"
+# shellcheck disable=SC1091
+source "${repo_root}/scripts/lib/toolkit-source.sh"
 if is_agent_environment; then
   echo 'An Agent process cannot host the interactive bootstrap selectors.' >&2
   echo '请由用户在普通终端运行；不要清除 Agent 检测变量或使用 Agent PTY。' >&2
@@ -172,7 +174,11 @@ if [[ "${install_workflow}" != none ]]; then
     mkdir -p "${target_dir}"
     case "${install_workflow}" in
       github-workflow)
-        run_installer npx skills@1.5.23 add "${repo_root}" --skill github-workflow --agent "${project_agents[@]}" || installation_failed=true ;;
+        if verify_toolkit_skills_ref; then
+          run_installer npx skills@1.5.23 add "$(toolkit_skills_source)" --skill github-workflow --agent "${project_agents[@]}" || installation_failed=true
+        else
+          ui_warning '工具包发布版本校验失败，未执行安装。'; installation_failed=true
+        fi ;;
       superpowers)
         pin="$(git ls-remote https://github.com/obra/superpowers.git 'refs/tags/v6.3.0' 'refs/tags/v6.3.0^{}')" || pin=''
         if ! printf '%s\n' "${pin}" | grep -q '^b36e0829c6d0140e93cfef2ca599b1b07d4a7797[[:space:]]'; then
@@ -247,7 +253,11 @@ fi
 ui_install_briefing
 if confirm '进入技能选择？'; then
   mkdir -p "${target_dir}"
-  run_installer npx skills@1.5.23 add "${repo_root}" --agent "${project_agents[@]}" || installation_failed=true
+  if verify_toolkit_skills_ref; then
+    run_installer npx skills@1.5.23 add "$(toolkit_skills_source)" --agent "${project_agents[@]}" || installation_failed=true
+  else
+    ui_warning '工具包发布版本校验失败，未执行安装。'; installation_failed=true
+  fi
 else ui_note '本次不添加普通技能。'; fi
 
 ui_section 'Understand Anything · 可选'

@@ -28,7 +28,7 @@ class RehydrateTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copy2(root / 'scripts/rehydrate.sh', scripts)
         (scripts / 'lib').mkdir()
-        for name in ('onboarding-project.py', 'merge-bootstrap-config.py'):
+        for name in ('onboarding-project.py', 'merge-bootstrap-config.py', 'toolkit-source.sh'):
             shutil.copy2(root / 'scripts/lib' / name, scripts / 'lib' / name)
         shutil.copy2(root / 'bootstrap-manifest.yml', self.repo)
         self.target = self.base / "project 'quotes'; $(not-executed)"

@@ -44,7 +44,7 @@ for test_file in tests/test-*.sh; do bash "${test_file}"; done
 
 ### Onboarding 与证据
 
-修改 onboarding 时同步检查 `AGENTS.md`、`templates/AGENTS.md`、`policies/workflow-selection.md`、`bootstrap-manifest.yml` 与 [onboarding 指南](examples/onboarding.md)。默认在用户项目根目录运行工具 checkout 中的 `bootstrap.sh`（不传 `--target`，目标为当前目录），进入本地优先的无状态向导：客户端确认 → 工作方式 → Skills → 项目规范/本地 Git → 本地总结，之后才 opt-in GitHub。不能持久化“跳过/做到第几题”；`project_agents` 是明确的项目偏好，不是权限或安装证明。重点验证每次确认客户端、精确传递原生 argv/TTY、已有 Skills 不取消添加入口、检测不激活、无 GitHub 调用的本地闭环、create/connect 不提交，以及 update 保留 metadata 且不重跑安装。新选择器用 mock PTY 测试方向键/空格/取消/终端恢复；真实 Skills 界面与新客户端会话加载仍需用户终端 UAT，不能从模拟器通过推断。
+修改 onboarding 时同步检查 `AGENTS.md`、`templates/AGENTS.md`、`policies/workflow-selection.md`、`bootstrap-manifest.yml` 与 [onboarding 指南](examples/onboarding.md)。默认在用户项目根目录通过 `install.sh` 启动器运行 `bootstrap.sh`（不传 `--target`，目标为当前目录），进入本地优先的无状态向导：客户端确认 → 工作方式 → Skills → 项目规范/本地 Git → 本地总结，之后才 opt-in GitHub。不能持久化“跳过/做到第几题”；`project_agents` 是明确的项目偏好，不是权限或安装证明。重点验证每次确认客户端、精确传递原生 argv/TTY、已有 Skills 不取消添加入口、检测不激活、无 GitHub 调用的本地闭环、create/connect 不提交，以及 update 保留 metadata 且不重跑安装。新选择器用 mock PTY 测试方向键/空格/取消/终端恢复；真实 Skills 界面与新客户端会话加载仍需用户终端 UAT，不能从模拟器通过推断。
 
 ```bash
 bash tests/test-policy-text.sh
@@ -97,6 +97,20 @@ bash tests/test-git-ignore.sh
 ```
 
 profile 拒绝不明 bypass、模糊范围或冲突的检查生产者；应先人工核对，不用关闭检查、管理员绕过或 `--enforcement disabled` 来解决。
+
+### 发布 bootstrap 启动器
+
+用户不再 clone 本仓库，而是运行发布资产里的 `install.sh`。仓库中的 `install.sh` 是带占位符的未发布副本，直接运行会拒绝下载。发布步骤：
+
+1. 在 main 上完成合并并通过 CI 后，打 `vMAJOR.MINOR.PATCH` 标签并推送（需要单独授权）。
+2. `.github/workflows/release.yml` 运行 `scripts/build-release.sh <tag> <dir>`：用 `git archive` 生成 `agent-project-bootstrap-<tag>.tar.gz`，把标签、提交 SHA 和压缩包 SHA-256 写入 `install.sh`，然后创建 GitHub Release 并上传两个资产。
+3. 用户命令 `curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash` 自动指向最新 Release；压缩包校验失败或标签被移动时启动器拒绝运行。
+
+本地验证启动器时不要发布，使用测试覆盖：
+
+```bash
+bash tests/test-install.sh
+```
 
 ### 准备发布分发物
 

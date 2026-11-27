@@ -7,6 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target_dir="$(pwd)"
+# shellcheck disable=SC1091
+source "${repo_root}/scripts/lib/toolkit-source.sh"
 
 usage() {
   cat <<'EOF'
@@ -119,7 +121,7 @@ if [[ "${curated_skills}" == install ]]; then
   pending=true
   echo
   echo "Curated Skills restore pending. Run in your own terminal:"
-  print_command npx skills@1.5.23 add "${repo_root}" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+  print_command npx skills@1.5.23 add "$(toolkit_skills_source)" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
 fi
 
 if [[ "${superpowers}" == install ]]; then

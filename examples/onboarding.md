@@ -8,12 +8,12 @@ Bootstrap 的目标是让你获得客户端适配、工作方法、Skills、项�
 
 ## 一个入口
 
-第一次从 GitHub 来到这里，还没有工具 checkout？先按 [README 快速开始](../README.zh-CN.md#快速开始初始化项目) 获取工具并进入自己的项目目录。工具仓库和目标项目是两个目录，不要在下载的工具仓库里误做初始化。
+第一次从 GitHub 来到这里？按 [README 快速开始](../README.zh-CN.md#快速开始初始化项目) 进入自己的项目目录即可；不需要 clone 工具仓库，启动器在临时目录运行固定版本并在退出时删除它。
 
 如果工具按 README 放在主目录，在 Terminal.app、iTerm 等普通终端进入**目标项目根目录**后运行：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash
 ```
 
 默认目标就是当前目录，不必写 `--target "$PWD"`。先核对开场显示的实际项目路径再开始；只有要操作其他目录时才用 `--target DIR`。工具放在别处时，只调整启动脚本路径。
