@@ -121,8 +121,7 @@ exec {shlex.quote(self.real_git)} "$@"
         else:
             result.append(('选择工作方式', workflow))
         if workflow != 'none': result.append(('进入所选工作流安装器', 'y'))
-        result += [('进入技能选择', skills), ('安装或补齐 Understand Anything', 'n'),
-                   ('建立或更新上述项目基础配置', policy)]
+        result += [('进入技能选择', skills), ('建立或更新上述项目基础配置', policy)]
         if policy == 'y':
             if ignore is not None: result.append(('应用以上忽略规则与政策引用差异', ignore))
             if not (self.target / '.git').exists(): result.append(('初始化本地 Git', git))
@@ -164,7 +163,7 @@ exec {shlex.quote(self.real_git)} "$@"
             self.assertIn(explanation, quickstart)
         self.toolkit = self.base / 'release'
         self.toolkit.mkdir()
-        for directory in ('scripts', 'templates', 'policies', 'skills', 'integrations'):
+        for directory in ('scripts', 'templates', 'policies', 'skills', 'integrations', 'releases'):
             shutil.copytree(source / directory, self.toolkit / directory,
                             ignore=shutil.ignore_patterns('__pycache__', '.venv', 'node_modules'))
         for name in ('README.md', 'README.zh-CN.md', 'bootstrap-manifest.yml', 'install.sh'):
@@ -255,7 +254,7 @@ cat {shlex.quote(str(self.toolkit / 'install.sh'))}
         text = self.tty(self.answers(), cwd=self.base,
                         argv=[str(script), '--target', str(self.target)])
         self.assertIn(str(self.target), text)
-        self.assertTrue((self.target / '.agent/bootstrap.yml').is_file())
+        self.assertTrue((self.target / '.agent/policy.md').is_file())
         self.assertFalse((self.base / '.agent').exists())
 
     def test_local_completion_has_git_no_remote_no_commit_or_ci_skeleton(self):
@@ -268,7 +267,11 @@ cat {shlex.quote(str(self.toolkit / 'install.sh'))}
         self.assertFalse((self.target / '.github/workflows/ci.yml').exists())
         self.assertNotEqual(subprocess.run(['git', '-C', str(self.target), 'rev-parse', '--verify', 'HEAD'], capture_output=True).returncode, 0)
         self.assertEqual(subprocess.check_output(['git', '-C', str(self.target), 'ls-files']), b'')
-        self.assertIn('project_agents: ["claude-code"]', (self.target / '.agent/bootstrap.yml').read_text())
+        # Workflow none leaves nothing to record: the bare file set only.
+        self.assertFalse((self.target / '.agent/bootstrap.yml').exists())
+        self.assertEqual(sorted(p.relative_to(self.target).as_posix() for p in self.target.rglob('*')
+                                if p.is_file() and '.git' not in p.parts),
+                         ['.agent/policy.md', '.gitignore', 'AGENTS.md', 'CLAUDE.md'])
         self.assertIn('未发现被现有规则忽略的已知项目资产候选', text)
         self.assertIn('未发现已被 Git 跟踪的已知本地状态', text)
         self.assertNotIn('当前被忽略的资产候选（含示例探针', text)
@@ -426,7 +429,7 @@ cat {shlex.quote(str(self.toolkit / 'install.sh'))}
             entry.mkdir(parents=True)
             (entry / 'SKILL.md').write_text('Existing framework\n')
         self.tty(self.answers(known=True))
-        self.assertIn('workflow_id: none', (self.target / '.agent/bootstrap.yml').read_text())
+        self.assertFalse((self.target / '.agent/bootstrap.yml').exists(), 'Detection must not record a workflow')
         self.assertEqual(self.calls(), [])
 
     def test_fresh_bmad_blocks_legacy_entries_and_external_command_root(self):
@@ -482,10 +485,12 @@ cat {shlex.quote(str(self.toolkit / 'install.sh'))}
             result = subprocess.run(['bash', str(script), '--target', str(self.target), '--update'],
                                     env=self.env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('workflow_id: none', config.read_text())
-            self.assertIn('  workflow_pack: superpowers', config.read_text())
-        self.tty(self.answers(known=True, ignore=None))
-        self.assertIn('  workflow_pack: superpowers', config.read_text())
+            # The inactive pack stays installed and unrecorded; it is detected, not activated.
+            self.assertFalse(config.exists())
+            self.assertTrue((entry / 'SKILL.md').is_file())
+        text = self.tty(self.answers(known=True, ignore=None))
+        self.assertIn('采用已安装的 superpowers', text)
+        self.assertFalse(config.exists())
 
     def test_optional_remote_menu_retains_retry_and_local_summary_precedes_it(self):
         answers = self.answers(collaboration='y') + [('GitHub 操作', ''), ('GitHub 操作', 'q')]
@@ -505,7 +510,10 @@ cat {shlex.quote(str(self.toolkit / 'install.sh'))}
         workflow.parent.mkdir(parents=True)
         workflow.write_text('name: Project CI\\non: workflow_dispatch\\n')
         fixture_repo = self.base / 'fixture-toolkit'
-        (fixture_repo / 'scripts').mkdir(parents=True)
+        (fixture_repo / 'scripts/lib').mkdir(parents=True)
+        (fixture_repo / 'templates').mkdir()
+        for name in ('bootstrap-record.py', 'merge-bootstrap-config.py'):
+            shutil.copy2(root / 'scripts/lib' / name, fixture_repo / 'scripts/lib' / name)
         checker = fixture_repo / 'scripts/check-bootstrap-evidence.sh'
         checker.write_text('''#!/usr/bin/env bash
 set -eu
@@ -529,7 +537,8 @@ ui_section() { printf '%s\n' "$*"; }
 ui_text() { printf '%s\n' "$*"; }
 ui_note() { printf '%s\n' "$*"; }
 ui_warning() { printf '%s\n' "$*"; }
-confirm() { [[ "$1" == 验证\ PR* ]]; }
+confirm() { return 1; }
+choose() { printf 'claude\n'; }
 ask() { reply=12; }
 pause_for_agent() { exit 93; }
 run_collaboration
@@ -546,6 +555,7 @@ run_collaboration
             else:
                 self.assertIn('审查反馈尚未验证', result.stdout)
         self.assertIn('--kind review --repo acme/project --pr 12 --discover', calls.read_text())
+        self.assertIn('  ai_reviewer: claude\n', (self.target / '.agent/bootstrap.yml').read_text())
 
     def test_ci_skeleton_can_be_prepared_without_github_or_local_validation(self):
         text = self.tty(self.answers(git='n', collaboration='y')

@@ -77,7 +77,7 @@ If you do not need GitHub, finish at the final prompt. To add clients, Skills, o
 |---|---|---|
 | 1. Agent clients | Claude Code, Codex, OpenCode, or Universal; multiple selections allowed | Explicit project installation targets; saved choices are preselected, not automatically confirmed |
 | 2. Workflow | Keep your existing approach, or explicitly adopt github-workflow, Superpowers, or BMAD | A selected working method; detection or installation does not execute tasks |
-| 3. Skills and optional tools | Install workflow components, add ordinary Skills, optionally install Understand Anything | Project entries discoverable by the selected clients; existing Skills do not prevent additions |
+| 3. Skills | Install workflow components and add ordinary Skills | Project entries discoverable by the selected clients; existing Skills do not prevent additions |
 | 4. Project policies and local Git | Confirm configuration, ignore-rule changes, and local Git initialization | Shared agent policies, Git asset rules, an inactive governance scaffold, and a local repository; no automatic commits or pushes |
 | 5. Local summary | Check readiness and pending items; decide whether to continue with GitHub | First-task guidance; CI setup is not required to finish the basic flow |
 
@@ -85,9 +85,8 @@ At the opening prompt, `i` displays the full **Checks / Possible changes / Will 
 
 - **Client selection appears on every run.** Subsequent Skills calls reuse your selected `--agent` targets. Native scope, installation-method, and confirmation prompts may still appear for each installation. `skills@1.5.23 add` has no `--project` flag; do not hide prompts using `-y` or `--all`. Selecting Global does not establish project-local readiness.
 - **Adopt one workflow.** `github-workflow` covers Git branches, review, and later GitHub collaboration; Superpowers covers feature design, implementation, and validation; BMAD covers requirements, architecture, and structured iteration. Keeping your existing approach does not disable unknown rules or require classifying an unknown framework.
-- **Understand Anything is optional.** Existing codebases (brownfield) usually benefit more; empty projects (greenfield) can wait until there is code to analyze. It installs a pinned runtime and project links, not global plugins. It does not automatically analyze code; later analysis may incur model costs.
 - **Local setup comes before collaboration.** GitHub is offered only after the local summary. Declining ends the flow without a CI/review/ruleset questionnaire. Even an existing GitHub origin is not contacted through `gh` before that opt-in.
-- **The governance scaffold is written but inactive.** Every basic flow installs `.agent/governance/sensitive-paths.txt` and a `governance:` state block in `.agent/bootstrap.yml`. They enforce nothing—no path is blocked and no review is required—until the project has real CI and a configured validation adapter. The project's own `AGENTS.md` documents this under "Governance scaffold".
+- **A small footprint.** A basic run writes `AGENTS.md`, `.agent/policy.md` and, for Claude Code, `CLAUDE.md`. `.agent/bootstrap.yml` appears only when there is something to record: an adopted workflow, the AI reviewer, a verified Superpowers install, or governance. Governance files (`.agent/governance/sensitive-paths.txt` and a `governance:` block) are written only once governance is turned on, and even then enforce nothing until the project has real CI and a configured validation adapter.
 
 Client paths and compatibility:
 
@@ -159,7 +158,7 @@ First enter the target project directory. Refresh only managed files you have no
 curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --update
 ```
 
-Bootstrap records managed-file hashes in the project's `.agent/bootstrap.yml`. Modified files are preserved and listed, as are client preferences, existing selections, and unknown metadata. `--update` does not rerun installers, start the wizard, or authorize Git or remote operations. If you need to replace your own edits, inspect the diff and explicitly decide whether to use `--force`; even that flag does not silently open a legacy Skills ignore boundary.
+`--update` replaces a managed file only while it matches a version this toolkit has shipped (listed in `releases/managed-file-hashes.txt`); files you edited are preserved and listed, as are recorded selections and unknown metadata. It also lists unedited files that earlier versions wrote, such as `.agent/policies/*.md`, and deletes them only if you confirm in the terminal. `--update` does not rerun installers, start the wizard, or authorize Git or remote operations. If you need to replace your own edits, inspect the diff and explicitly decide whether to use `--force`; even that flag does not silently open a legacy Skills ignore boundary.
 
 ### Restore local artifacts on a new machine
 
@@ -171,17 +170,17 @@ After cloning your project and entering its directory:
 curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script rehydrate
 ```
 
-The tool uses recorded configuration to rebuild supported Understand Anything runtimes and client entries, prints Skills/Superpowers commands you must run in a regular terminal, and lists manual BMAD or other pending work honestly. Installation facts, version provenance, and new-session loading cannot be inferred from a single installation record.
+The tool reads `skills-lock.json` and any `.agent/bootstrap.yml`, prints the Skills/Superpowers commands you must run in a regular terminal at the recorded revisions, and lists manual BMAD or other pending work honestly. It runs no installer itself. Installation facts, version provenance, and new-session loading cannot be inferred from a single installation record.
 
 ## Version-control policies for downstream projects
 
-`policies/git.md` is distributed as `.agent/policies/git.md` in the target project. The project's `AGENTS.md` requires agents to read it before initialization, staging, committing, changing ignore rules, or cleanup; no additional Skill is needed.
+`policies/policy.md` is distributed as `.agent/policy.md` in the target project; it holds the core rules, workflow selection, and the Git policy. The project's `AGENTS.md` requires agents to read it before initialization, staging, committing, changing ignore rules, or cleanup; no additional Skill is needed.
 
 - **Put project capabilities in Git:** shared configuration, Skills, agents, commands, hooks, workflows, dependency lockfiles, and formal requirements, designs, research, or sanitized validation records. Review sensitive content, portability, and licensing before committing; review shared automation as code.
 - **Keep personal state local:** credentials, personal overrides, sessions, caches, and nested worktrees. Runtime directories use local ignore rules; links confirmed to be reproducible receive exact-path exclusion proposals.
 - **Preserve existing rules:** generate a minimal root `.gitignore` if it is absent, or append only confirmed changes to an existing file. Report overly broad rules that hide assets rather than deleting rules or untracking files automatically. `.gitignore` is not a secret scanner.
 - **Migrate legacy Skills boundaries separately:** `--update`, including `--force`, preserves differing existing Skills ignore files. The wizard separately shows the legacy whole-directory-ignore migration and affected candidates, then requests confirmation. Custom rules are not migrated automatically.
-- **Keep acceptance stages separate:** policy installation, rule application, client loading, first-commit validation, and remote publication are different states. See the complete [Git policy](policies/git.md).
+- **Keep acceptance stages separate:** policy installation, rule application, client loading, first-commit validation, and remote publication are different states. See the complete [project policy](policies/policy.md).
 
 <details>
 <summary>Advanced: preview or apply ignore rules separately</summary>
@@ -208,7 +207,7 @@ For a project without a workflow, an explicitly confirmed setup writes only `.gi
 
 A workflow file is configuration, not proof. Required checks and merge protection remain pending until a current GitHub Actions run succeeds for the project’s actual commit; bootstrap never turns a placeholder into a merge gate.
 
-Claude Auto Review requires the user to run the official `/install-github-app` in the project's Claude Code session. Selecting guidance does not authorize an agent to install the App, configure authentication or secrets, enable auto-merge, or approve code. When an actual project workflow, commit, and GitHub repository exist, enter an explicit PR number to verify bot feedback on its current revision. This verifies feedback availability only—not merge approval or the identity of a particular Claude App. Governance-sensitive changes require human handling.
+You can choose Claude or ChatGPT (Codex) to review pull requests. Claude needs the official `/install-github-app`, run by you in the project's Claude Code session; Codex needs code review turned on for the repository in ChatGPT's Codex settings (comment `@codex review` on a PR to request one). The wizard records your choice and shows the steps; it does not authorize an agent to install an App, enable a service, configure authentication or secrets, enable auto-merge, or approve code. When an actual project workflow, commit, and GitHub repository exist, enter an explicit PR number to verify bot feedback on its current revision. This verifies feedback availability only—not merge approval or which review service posted it. Governance-sensitive changes require human handling.
 
 ### Create a GitHub repository
 
@@ -246,7 +245,7 @@ curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/do
 Use the bounded explicit-options entry point only when the user has already specified all choices. Agents should not request a configuration string just to bypass interaction:
 
 ```bash
-curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --workflow github-workflow --skip-skills --skip-understand-anything --skip-claude-auto-review
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --workflow github-workflow --skip-skills --ai-reviewer none
 ```
 
 `--install-skills` and `--install-superpowers` require a real interactive terminal. Superpowers installation verifies the pinned tag against its known-good commit first. When configuring a project adapter, use the project's own validation entry point. The public runtime bundles no technology-stack adapters and does not accept verbal claims as evidence:
@@ -258,7 +257,7 @@ curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/do
 **Legacy publication creates a commit and uploads code; it is not the basic wizard.** Use it only after the user explicitly authorizes these actions, reviews the file scope, and completes pre-publication checks:
 
 ```bash
-curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --workflow github-workflow --skip-skills --skip-understand-anything --skip-claude-auto-review --create-github --github-repo owner/repository --github-visibility private
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --workflow github-workflow --skip-skills --ai-reviewer none --create-github --github-repo owner/repository --github-visibility private
 ```
 
 It automatically stages only the bootstrap skeleton, including a reviewed root `.gitignore`, and rejects unrelated unreviewed changes or pre-existing staged content. A temporary index is used to check the candidate tree before publication. Unsafe links, nested repositories, current files over 10 MiB, and invalid JSON/YAML/TOML/Shell syntax are rejected. YAML checks require PyYAML; TOML requires Python 3.11+. Local Gitleaks 8.19+ must scan the candidate content and existing main history. A missing scanner, shallow history, or failed scan stops publication without automatically installing dependencies.
@@ -270,8 +269,8 @@ Project ignore/allow comments cannot silently narrow that scan. Projects with ac
 ## Project structure and maintenance
 
 - `AGENTS.md` is the shared policy entry point; when Claude is selected, `CLAUDE.md` references it.
-- `.agent/policies/` contains downstream project policies, and `.agent/governance/` holds the governance scaffold's sensitive-path policy. Both are installed by the basic flow and enforce nothing on their own. `.agent/bootstrap.yml` records explicit preferences, the governance state, managed-file hashes, and verifiable installation information—not wizard progress or authorization.
-- Understand Anything uses a project runtime pinned to `v2.9.0` and an immutable ref, plus compatibility patches. Superpowers uses managed `v6.3.0` and an immutable ref. BMAD installation is separate from workflow execution.
+- `.agent/policy.md` is the downstream project policy. `.agent/bootstrap.yml`, when present, records explicit choices (workflow, AI reviewer), verified installation information, and governance state—not wizard progress, file hashes, or authorization. `.agent/governance/` exists only once governance is turned on and enforces nothing on its own.
+- Superpowers uses managed `v6.3.0` and an immutable ref. BMAD installation is separate from workflow execution.
 - Other third-party provenance, licensing, and customization are recorded in `third-party-sources.yml`; managed integrations live in `integrations/`. `human-3-development-assessor` has no upstream license and is listed as `Visit upstream` only: it is not bundled, copied, patched, automatically downloaded, or installed with one click.
 
 ## Contributing

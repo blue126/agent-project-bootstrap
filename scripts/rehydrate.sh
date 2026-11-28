@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rebuild the local artifacts a bootstrapped project deliberately keeps out of
-# Git: integration runtimes under .agent/runtime and the Skill links in
-# .agents/skills. Run this after cloning a project onto a new machine.
+# List what a freshly cloned project still needs before agents can use it:
+# Skills and workflow packs that were installed but are not tracked in Git.
+# It never runs an installer itself; it prints the commands for a human
+# terminal. Run this after cloning a project onto a new machine.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target_dir="$(pwd)"
@@ -14,7 +15,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/rehydrate.sh [--target DIR]
 
-Reinstall the integrations recorded in a project's .agent/bootstrap.yml.
+Print the restore steps for Skills and workflow packs recorded in the
+project's skills-lock.json and optional .agent/bootstrap.yml.
 
   --target DIR   Project directory (default: current directory)
   -h, --help     Show this help
@@ -42,16 +44,15 @@ done
 
 [[ -d "${target_dir}" ]] || { echo "Target directory does not exist: ${target_dir}" >&2; exit 1; }
 target_dir="$(cd "${target_dir}" && pwd)"
-manifest="${target_dir}/.agent/bootstrap.yml"
-
-[[ -f "${manifest}" ]] || {
-  echo "No .agent/bootstrap.yml in ${target_dir}; nothing to rehydrate" >&2
+if [[ ! -f "${target_dir}/.agent/policy.md" && ! -f "${target_dir}/.agent/policies/git.md" &&
+      ! -f "${target_dir}/.agent/bootstrap.yml" ]]; then
+  echo "No .agent/policy.md or .agent/bootstrap.yml in ${target_dir}; this project was not bootstrapped" >&2
   exit 1
-}
+fi
 
 # All restoration selections come from the same read-only metadata parser.
 # Require the matching toolkit distribution; an older fallback could disagree.
-for helper in onboarding-project.py merge-bootstrap-config.py; do
+for helper in onboarding-project.py merge-bootstrap-config.py bootstrap-record.py; do
   [[ -f "${repo_root}/scripts/lib/${helper}" ]] || {
     echo "Missing shared metadata helper: ${helper}; restore the complete toolkit distribution" >&2
     exit 2
@@ -73,23 +74,20 @@ data = json.loads(result.stdout)
 # contents into the line-oriented shell transport. Unknown values stay on disk.
 print(data['workflow'])
 print(data['workflow_pack'] if data['workflow_pack'] in ('bmad', 'superpowers', 'github-workflow') else 'none')
-for field in ('curated_skills', 'understand_anything', 'superpowers'):
+for field in ('curated_skills', 'superpowers'):
     print('install' if data[field] == 'install' else 'skip')
 print('\n'.join(data['selected']))
 PY
 )"
 agents=()
-ua_agent_flags=()
 {
   IFS= read -r workflow
   IFS= read -r workflow_pack
   IFS= read -r curated_skills
-  IFS= read -r understand_anything
   IFS= read -r superpowers
   while IFS= read -r agent; do
     [[ -n "${agent}" ]] || continue
     agents+=("${agent}")
-    ua_agent_flags+=(--agent "${agent}")
   done
 } <<< "${restoration}"
 skills_agent_flags=()
@@ -99,13 +97,6 @@ fi
 
 echo "Project: ${target_dir}"
 echo "Recorded workflow: ${workflow:-unknown}"
-
-if [[ "${understand_anything}" == install ]]; then
-  echo "Reinstalling project-scoped Understand Anything..."
-  "${repo_root}/scripts/install-understand-anything.sh" --target "${target_dir}" ${ua_agent_flags[@]+"${ua_agent_flags[@]}"}
-else
-  echo "Understand Anything: not recorded as installed; skipping."
-fi
 
 # Never launch an interactive selector in an Agent-owned process. Quote every
 # argument for copy/paste into a human terminal, including unusual project paths.
@@ -148,6 +139,11 @@ for ref in sorted(refs):
 LOCK
 }
 pending=false
+# skills-lock.json records Curated Skills installed from a release; older
+# projects recorded the choice in .agent/bootstrap.yml instead.
+if [[ -n "$(recorded_toolkit_refs)" ]]; then
+  curated_skills=install
+fi
 if [[ "${curated_skills}" == install ]]; then
   pending=true
   echo

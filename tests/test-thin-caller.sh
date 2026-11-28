@@ -10,7 +10,7 @@ rm -rf "${distribution}/.git"
 
 target="${test_root}/consumer"
 "${distribution}/scripts/bootstrap.sh" \
-  --target "${target}" --workflow none --skip-skills --skip-understand-anything \
+  --target "${target}" --workflow none --skip-skills \
   --install-governance-observe >/dev/null
 
 caller="${target}/.github/workflows/agent-governance-observe.yml"

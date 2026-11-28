@@ -40,20 +40,10 @@ assert_contains "${repo_root}/scripts/bootstrap.sh" "superpowers_tag=\"${superpo
 assert_contains "${repo_root}/scripts/bootstrap.sh" "superpowers_ref=\"${superpowers_ref}\""
 assert_contains "${superpowers_manifest}" "obra/superpowers/tree/${superpowers_tag}"
 
-understand_manifest="${repo_root}/integrations/understand-anything/integration.yml"
-understand_tag="$(known_good "${understand_manifest}" tag)"
-understand_ref="$(known_good "${understand_manifest}" ref)"
-
-assert_contains "${repo_root}/scripts/bootstrap.sh" "understand_anything_tag=\"${understand_tag}\""
-assert_contains "${repo_root}/scripts/bootstrap.sh" "understand_anything_ref=\"${understand_ref}\""
-assert_contains "${repo_root}/scripts/install-understand-anything.sh" "ref=\"${understand_ref}\""
-
-for ref in "${superpowers_ref}" "${understand_ref}"; do
-  [[ "${ref}" =~ ^[0-9a-f]{40}$ ]] || {
-    echo "Pin '${ref}' is not an immutable 40-character commit" >&2
-    exit 1
-  }
-done
+[[ "${superpowers_ref}" =~ ^[0-9a-f]{40}$ ]] || {
+  echo "Pin '${superpowers_ref}' is not an immutable 40-character commit" >&2
+  exit 1
+}
 
 # The Skills CLI is fetched by npx at bootstrap time; an unpinned version can
 # silently change installer behaviour (for example symlink versus copy).
@@ -95,5 +85,18 @@ validation_sha="$(awk '$1 == "commit:" { print $2; exit }' "${repo_root}/release
 [[ "${validation_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "Validation runtime is not pinned to a full SHA" >&2; exit 1; }
 assert_contains "${repo_root}/templates/github/repo-validation.yml" "repo-validation.yml@${validation_sha}"
 assert_contains "${repo_root}/scripts/install-repo-validation-caller.sh" "runtime_sha=\"${validation_sha}\""
+
+# --update treats a file as unedited only when its hash is listed. A template
+# changed without regenerating the list would make every project's copy look
+# user-edited. Regenerate with scripts/record-managed-hashes.sh.
+hash_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+for mapping in AGENTS.md:templates/AGENTS.md CLAUDE.md:templates/CLAUDE.md .agent/policy.md:policies/policy.md; do
+  destination="${mapping%%:*}"
+  source="${repo_root}/${mapping#*:}"
+  if ! grep -Fqx "${destination}"$'\t'"$(hash_of "${source}")" "${repo_root}/releases/managed-file-hashes.txt"; then
+    echo "releases/managed-file-hashes.txt lacks the current ${destination}; run scripts/record-managed-hashes.sh" >&2
+    exit 1
+  fi
+done
 
 echo "pin consistency tests passed"

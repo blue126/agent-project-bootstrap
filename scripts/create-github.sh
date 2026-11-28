@@ -248,6 +248,8 @@ bootstrap_paths=(
   "AGENTS.md"
   "CLAUDE.md"
   ".agent/bootstrap.yml"
+  ".agent/policy.md"
+  # Earlier layouts, staged only where a project still has them.
   ".agent/policies/core.md"
   ".agent/policies/git.md"
   ".agent/policies/workflow-selection.md"

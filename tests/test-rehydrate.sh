@@ -28,7 +28,7 @@ class RehydrateTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copy2(root / 'scripts/rehydrate.sh', scripts)
         (scripts / 'lib').mkdir()
-        for name in ('onboarding-project.py', 'merge-bootstrap-config.py', 'toolkit-source.sh'):
+        for name in ('onboarding-project.py', 'merge-bootstrap-config.py', 'bootstrap-record.py', 'toolkit-source.sh'):
             shutil.copy2(root / 'scripts/lib' / name, scripts / 'lib' / name)
         shutil.copy2(root / 'bootstrap-manifest.yml', self.repo)
         self.target = self.base / "project 'quotes'; $(not-executed)"
@@ -120,8 +120,8 @@ class RehydrateTests(unittest.TestCase):
         self.metadata(json.dumps(selected), curated='install', ua='install', superpowers='install')
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text()), ['--target', str(self.target),
-                         '--agent', 'claude-code', '--agent', 'codex', '--agent', 'opencode'])
+        # Understand Anything was removed; a legacy record of it starts nothing.
+        self.assertFalse(self.log.exists())
         commands = self.commands(result.stdout)
         self.assertEqual(len(commands), 2)
         for command in commands:
@@ -137,14 +137,13 @@ class RehydrateTests(unittest.TestCase):
         self.metadata(curated='install', ua='install')
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text()), ['--target', str(self.target)])
+        self.assertFalse(self.log.exists())
         self.assertNotIn('--agent', self.commands(result.stdout)[0])
 
     def test_universal_is_supported(self):
         self.metadata('["universal"] # selected explicitly', curated='install', ua='install')
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text())[-2:], ['--agent', 'universal'])
         self.assertEqual(self.commands(result.stdout)[0][-2:], ['--agent', 'universal'])
 
     def test_invalid_selection_fails_before_any_installer(self):
@@ -160,7 +159,7 @@ class RehydrateTests(unittest.TestCase):
 
     def test_missing_shared_helpers_fail_without_fallback(self):
         self.metadata('["codex"]', ua='install')
-        for name in ('onboarding-project.py', 'merge-bootstrap-config.py'):
+        for name in ('onboarding-project.py', 'merge-bootstrap-config.py', 'bootstrap-record.py'):
             helper = self.repo / 'scripts/lib' / name
             helper.unlink()
             result = self.run_restore()
@@ -176,7 +175,6 @@ class RehydrateTests(unittest.TestCase):
         manifest.write_text(manifest.read_text().replace(': ', ':\t'))
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text())[-2:], ['--agent', 'claude-code'])
         self.assertEqual(len(self.commands(result.stdout)), 2)
         self.assertIn('Recorded workflow: superpowers', result.stdout)
 
@@ -222,9 +220,9 @@ class RehydrateTests(unittest.TestCase):
             result = self.run_restore()
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(self.log.exists())
-        manifest = self.metadata(ua='install')
-        manifest.write_text(manifest.read_text().replace('    installation: install\n',
-                            '    installation: install\n    installation: skip\n'))
+        manifest = self.metadata(superpowers='install')
+        manifest.write_text(manifest.read_text().replace('superpowers:\n  installation: install\n',
+                            'superpowers:\n  installation: install\n  installation: skip\n'))
         result = self.run_restore()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.log.exists())
@@ -232,7 +230,7 @@ class RehydrateTests(unittest.TestCase):
     def test_missing_metadata_reports_failure(self):
         result = self.run_restore()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('No .agent/bootstrap.yml', result.stderr)
+        self.assertIn('No .agent/policy.md or .agent/bootstrap.yml', result.stderr)
 
 
 unittest.main(verbosity=2)

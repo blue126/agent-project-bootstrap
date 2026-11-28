@@ -195,9 +195,8 @@ GIT_COMMITTER_EMAIL="bootstrap-test@example.invalid" \
 PATH="${mock_bin}:${PATH}" "${repo_root}/scripts/bootstrap.sh" \
   --target "${target}" \
   --workflow github-workflow \
-  --skip-claude-auto-review \
+  --ai-reviewer none \
   --skip-skills \
-  --skip-understand-anything \
   --create-github \
   --github-repo acme/project \
   --github-visibility private
@@ -208,11 +207,12 @@ test "$(git -C "${target}" remote get-url origin)" = "https://github.com/acme/pr
 git -C "${target}" diff --quiet
 git -C "${target}" diff --cached --quiet
 
-# A targeted root ignore may exclude a regenerable integration link. Shared
-# Skills are not blanket-ignored or automatically added by the publisher.
+# A targeted root ignore may exclude a regenerable link into local runtime
+# state. Shared Skills are not blanket-ignored or automatically added by the
+# publisher. The ignore files below are the layout earlier versions wrote.
 integration_target="${test_root}/integration-project"
 mkdir -p "${integration_target}/.agent/runtime" "${integration_target}/.agents/skills"
-cp "${repo_root}/templates/runtime.gitignore" "${integration_target}/.agent/runtime/.gitignore"
+printf '*\n!.gitignore\n' > "${integration_target}/.agent/runtime/.gitignore"
 printf '# Shared Skills need separate review and commit.\n' > "${integration_target}/.agents/skills/.gitignore"
 printf '/.agents/skills/understand\n' > "${integration_target}/.gitignore"
 ln -s "../../.agent/runtime/understand-anything/repo/understand-anything-plugin/skills/understand" \

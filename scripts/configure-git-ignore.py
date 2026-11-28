@@ -19,7 +19,9 @@ SOURCE = Path(__file__).resolve().parent.parent
 LEGACY_SKILLS = '*\n!.gitignore\n'
 SKILL_ROOTS = ('.agents/skills', '.claude/skills')
 ASSET_ROOTS = ('.agents', '.claude', '_bmad', '_bmad-output', '.agent/policies')
-PROBES = ('AGENTS.md', 'CLAUDE.md', '.agent/policies/git.md', 'skills-lock.json',
+# Policy files from this and earlier layouts.
+POLICY_FILES = ('.agent/policy.md', '.agent/policies/git.md')
+PROBES = ('AGENTS.md', 'CLAUDE.md', '.agent/policy.md', '.agent/bootstrap.yml', 'skills-lock.json',
           '.claude/settings.json', '.claude/launch.json', '.claude/skills/example/SKILL.md',
           '.agents/skills/example/SKILL.md', '_bmad-output/planning-artifacts/prd.md')
 
@@ -44,11 +46,6 @@ def safe_path(root, relative):
 def read_policy(root, relative):
     path = safe_path(root, relative)
     return path.read_bytes() if path.exists() else None
-
-
-def literal_pattern(path):
-    # Gitignore metacharacters must not turn an exact local link into a glob.
-    return '/' + ''.join('\\' + c if c in '\\ *?![]#' else c for c in path)
 
 
 def git_env():
@@ -165,22 +162,19 @@ def proposal(root, migrate):
     facts['config_sha256'] = preferences['config_sha256']
     baseline = (SOURCE / 'templates/project.gitignore').read_text()
     patterns = [line for line in baseline.splitlines() if line and not line.startswith('#')]
-    if (root / '.claude').is_dir() or 'claude-code' in preferences['selected']:
+    # CLAUDE.md marks a Claude Code project even when no preference is recorded.
+    if (root / '.claude').is_dir() or (root / 'CLAUDE.md').is_file() or 'claude-code' in preferences['selected']:
         patterns += ['/.claude/settings.local.json', '/.claude/.cc-writes/', '/.claude/worktrees/']
     if (root / '.agents').is_dir() or set(preferences['selected']) & {'codex', 'opencode', 'universal'}:
         patterns += ['/.agents/worktrees/']
     portable_skill_links = []
     for link in facts['links']:
         path = root / link['path']
-        # Only links backed by our pinned Understand Anything runtime can be
-        # automatically proposed for exclusion. Verified cross-client links to
-        # the canonical shared Skill stay visible as project assets.
-        runtime = root / '.agent/runtime/understand-anything/repo'
+        # Verified cross-client links to the canonical shared Skill stay visible
+        # as project assets; anything else is left for manual review.
         target = path.resolve()
         relative_target = not os.path.isabs(link['target'])
-        if relative_target and runtime in target.parents:
-            patterns.append(literal_pattern(link['path']))
-        elif (relative_target and Path(link['path']).parent == Path('.claude/skills')
+        if (relative_target and Path(link['path']).parent == Path('.claude/skills')
               and target.is_relative_to(root)
               and target == (root / '.agents/skills' / path.name).resolve()
               and target.exists()):
@@ -208,13 +202,13 @@ def proposal(root, migrate):
 
     # Existing instruction files are not replaced or claimed as managed files.
     # Their exact additive references are included in the same reviewed diff.
-    for relative, reference, addition in (
-        ('AGENTS.md', '.agent/policies/git.md',
-         '\n## Git asset policy\n\nRead and follow `.agent/policies/git.md` before initialization, staging, committing, changing ignore rules, or cleanup.\n'),
-        ('CLAUDE.md', 'AGENTS.md', '\nRead and follow `AGENTS.md` for shared project policies.\n'),
+    for relative, references, addition in (
+        ('AGENTS.md', POLICY_FILES,
+         '\n## Project policy\n\nRead and follow `.agent/policy.md` before initialization, staging, committing, changing ignore rules, or cleanup.\n'),
+        ('CLAUDE.md', ('AGENTS.md',), '\nRead and follow `AGENTS.md` for shared project policies.\n'),
     ):
         old = read_policy(root, relative)
-        if old is not None and reference not in old.decode():
+        if old is not None and not any(reference in old.decode() for reference in references):
             change(relative, old.decode().rstrip('\n') + '\n' + addition)
     payload = {'project': str(root), 'migrate_skills': migrate, 'changes': changes, 'facts': facts}
     payload['token'] = digest(json.dumps(payload, sort_keys=True).encode())

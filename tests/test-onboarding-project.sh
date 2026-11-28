@@ -21,14 +21,14 @@ from unittest import mock
 repo, temporary = map(Path, sys.argv[1:])
 source = temporary / "source"
 (source / "scripts/lib").mkdir(parents=True)
-for name in ("onboarding-project.py", "merge-bootstrap-config.py"):
+for name in ("onboarding-project.py", "merge-bootstrap-config.py", "bootstrap-record.py"):
     shutil.copyfile(repo / "scripts/lib" / name, source / "scripts/lib" / name)
 manifest = (repo / "bootstrap-manifest.yml").read_text()
 manifest = manifest.replace("\nonboarding:\n", "    - name: fixture-client\n      project_path: .fixture/skills\n      bmad_tool: none\n\nonboarding:\n")
 (source / "bootstrap-manifest.yml").write_text(manifest)
 (source / "skills/pre-mortem").mkdir(parents=True)
 (source / "skills/pre-mortem/SKILL.md").write_text("Fixture curated skill\n")
-for integration in ("understand-anything", "superpowers"):
+for integration in ("superpowers",):
     (source / "integrations" / integration).mkdir(parents=True)
     shutil.copyfile(repo / "integrations" / integration / "integration.yml",
                     source / "integrations" / integration / "integration.yml")
@@ -82,8 +82,8 @@ class LocalProjectTests(unittest.TestCase):
 
     def baseline(self):
         self.config_file()
-        self.write("AGENTS.md", "Read .agent/policies/git.md\n")
-        self.write(".agent/policies/git.md", "Project Git policy\n")
+        self.write("AGENTS.md", "Read .agent/policy.md\n")
+        self.write(".agent/policy.md", "Project policy\n")
         self.write("CLAUDE.md", "Read AGENTS.md\n")
         self.write(".gitignore", "# project ignore policy\n")
         run("git", "-C", str(self.project), "init", "-q", "--initial-branch=main")
@@ -138,11 +138,18 @@ class LocalProjectTests(unittest.TestCase):
 
     def test_missing_snapshot_and_manifest_client_paths(self):
         info = self.cli("clients")
-        self.assertEqual(info, {"selected": [], "detected": [], "workflow": "none", "installed_workflows": [], "config_sha256": None})
+        self.assertEqual(info, {"selected": [], "detected": [], "workflow": "none", "installed_workflows": [],
+                                "config_sha256": None, "configured": False})
         self.write(".fixture/skills/custom/SKILL.md")
         self.assertIn("fixture-client", self.cli("clients")["detected"])
-        self.assertIn("must exist", self.save(expect="missing", ok=False))
+        # Nothing to record for workflow none: no file is created.
+        self.assertEqual(self.save(expect="missing"), {"saved": False, "config_sha256": None})
         self.assertFalse(self.config.exists())
+        # An adopted workflow is state the files cannot show, so it is recorded.
+        self.assertTrue(self.save("github-workflow", expect="missing")["saved"])
+        self.assertIn("workflow_id: github-workflow\n", self.config.read_text())
+        self.write(".agent/policy.md", "Project policy\n")
+        self.assertTrue(self.cli("clients")["configured"])
 
     def test_separate_selection_detection_and_known_artifacts(self):
         self.config_file('project_agents: ["claude-code"]\n')
@@ -158,7 +165,7 @@ class LocalProjectTests(unittest.TestCase):
     def test_metadata_contract_and_bounded_client_discovery(self):
         self.assertEqual(self.cli('metadata'), {
             'selected': [], 'workflow': 'none', 'config_sha256': None,
-            'curated_skills': '', 'workflow_pack': '', 'understand_anything': '', 'superpowers': '',
+            'curated_skills': '', 'workflow_pack': '', 'superpowers': '',
             'superpowers_upstream': '', 'superpowers_tag': '', 'superpowers_ref': '',
             'governance_reviewer': '', 'governance_validation': '', 'governance_auto_merge': ''})
         self.config_file('project_agents:\t["codex", "claude-code"] # selected\n'
@@ -181,7 +188,7 @@ class LocalProjectTests(unittest.TestCase):
         self.assertEqual(data, {'selected': ['codex', 'claude-code'], 'workflow': 'none',
                                'config_sha256': hashlib.sha256(self.config.read_bytes()).hexdigest(),
                                'curated_skills': 'skip', 'workflow_pack': 'none',
-                               'understand_anything': 'install', 'superpowers': 'install # preserved scalar',
+                               'superpowers': 'install # preserved scalar',
                                'superpowers_upstream': '', 'superpowers_tag': '', 'superpowers_ref': '',
                                'governance_reviewer': '', 'governance_validation': '', 'governance_auto_merge': ''})
         # Governance scaffold state is read back from the recorded block instead
@@ -193,23 +200,34 @@ class LocalProjectTests(unittest.TestCase):
                                                     'governance_auto_merge')],
                          ['none', 'pending', 'disabled'])
 
-    def test_readiness_requires_metadata_but_allows_prewrite_workflow_check(self):
+    def test_readiness_needs_policy_not_record_and_allows_prewrite_workflow_check(self):
         self.baseline()
         self.write('.claude/skills/github-workflow/SKILL.md')
         report = self.ready('github-workflow')
         self.assertTrue(report['ready'], report)
         self.assertEqual(report['persisted_workflow'], 'none')
+        # The record is optional; a bare initialization has none.
         self.config.unlink()
         self.assertEqual(self.cli('clients')['selected'], [])
         report = self.ready('github-workflow')
-        self.assertFalse(report['ready'])
+        self.assertTrue(report['ready'], report)
         self.assertFalse(report['config_present'])
-        self.assertIn('Project .agent/bootstrap.yml is missing', report['issues'])
         self.assertTrue(report['clients'][0]['adapters_ready'])
+        # Projects not yet migrated keep the earlier policy layout.
+        (self.project / '.agent/policy.md').unlink()
+        self.write('AGENTS.md', 'Read .agent/policies/git.md\n')
+        self.write('.agent/policies/git.md', 'Project Git policy\n')
+        self.assertTrue(self.ready('github-workflow')['policy_ready'])
+        (self.project / '.agent/policies/git.md').unlink()
+        report = self.ready('github-workflow')
+        self.assertFalse(report['policy_ready'])
+        self.assertTrue(any('.agent/policy.md' in issue for issue in report['issues']))
 
     def test_save_preserves_metadata_and_owned_hashes_verbatim(self):
         unknown = "extension:\r\n  text: |\r\n    arbitrary: value\r\n  list: [1, {nested: true}]\r\n"
-        managed = 'managed_files:\r\n  "AGENTS.md": "unchanged-hash"\r\n  .agent/policies/git.md: abc\r\n'
+        legacy = '  "AGENTS.md": "unchanged-hash"\r\n  .agent/policies/git.md: abc\r\n'
+        governance = '  .github/workflows/agent-governance-observe.yml: def\r\n'
+        managed = 'managed_files:\r\n' + legacy + governance
         self.config_file()
         self.config.write_bytes(self.config.read_bytes() + (unknown + managed).encode())
         self.write(".claude/skills/pre-mortem/SKILL.md")
@@ -218,14 +236,18 @@ class LocalProjectTests(unittest.TestCase):
         self.save("github-workflow", ("claude-code", "codex"))
         after = self.config.read_bytes()
         self.assertIn(unknown.encode(), after)
-        self.assertIn(managed.encode(), after)
+        # Hashes of files the released hash history now covers are dropped;
+        # governance files bootstrap wrote keep theirs.
+        self.assertIn(b'managed_files:\r\n' + governance.encode(), after)
+        self.assertNotIn(b'AGENTS.md', after)
         self.assertIn(b'project_agents: ["claude-code", "codex"]\n', after)
-        self.assertIn(b"  curated_skills: install\n", after)
-        self.assertIn(b"  workflow_pack: github-workflow\n", after)
+        self.assertIn(b'schema_version: 6\n', after)
+        for retired in (b'curated_skills', b'workflow_pack'):
+            self.assertNotIn(retired, after)
         self.assertNotEqual(before, after)
         self.assertEqual(self.cli("clients")["config_sha256"], hashlib.sha256(after).hexdigest())
         self.save("none")
-        self.assertIn(b"  workflow_pack: github-workflow\n", self.config.read_bytes())
+        self.assertIn(b"workflow_id: none\n", self.config.read_bytes())
         self.assertFalse(list(self.config.parent.glob(".bootstrap-*")))
         self.assertFalse((self.project / ".git").exists())
 
@@ -275,7 +297,7 @@ class LocalProjectTests(unittest.TestCase):
         (self.project / ".claude/skills").mkdir(parents=True)
         (self.project / ".claude/skills/github-workflow").symlink_to("../../.agents/skills/github-workflow")
         self.assertTrue(self.ready("github-workflow")["ready"])
-        policy = self.project / ".agent/policies/git.md"
+        policy = self.project / ".agent/policy.md"
         policy.unlink()
         policy.symlink_to("../../AGENTS.md")
         self.assertFalse(self.ready()["policy_ready"])
@@ -415,93 +437,23 @@ class LocalProjectTests(unittest.TestCase):
         self.assertFalse(self.ready("bmad")["ready"])
 
     def test_bare_integration_markers_do_not_invent_pins(self):
-        record = "superpowers:\n  installation: skip\n  ref: existing-record\n  custom: keep\nintegrations:\n  understand_anything:\n    installation: skip\n    ref: existing-ua\n"
+        record = "superpowers:\n  installation: skip\n  ref: existing-record\n  custom: keep\n"
         self.config_file(record)
         self.write(".claude/skills/using-superpowers/SKILL.md")
-        self.write(".agents/skills/understand/SKILL.md")
         self.save("superpowers")
         self.assertIn(record, self.config.read_text())
-        self.assertIn("  workflow_pack: superpowers\n", self.config.read_text())
         self.assertNotIn("installation: install", self.config.read_text())
 
-    def test_verified_ua_requires_pin_patch_and_all_links(self):
+    def test_retired_understand_anything_record_is_dropped(self):
         self.baseline()
-        self.config_file("integrations:\n  custom: keep\n  understand_anything:\n    installation: skip\n    custom: keep-ua\n")
-        runtime = self.project / ".agent/runtime/understand-anything/repo"
-        upstream = runtime / "understand-anything-plugin/skills"
-        for name in ("understand", "understand-chat"):
-            self.write(str((upstream / name / "SKILL.md").relative_to(self.project)))
-        hardened = self.write(str((runtime / 'compatibility.txt').relative_to(self.project)), 'unpatched\n')
-        run("git", "-C", str(runtime), "init", "-q", "--initial-branch=main")
-        run("git", "-C", str(runtime), "add", ".")
-        run("git", "-C", str(runtime), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
-        ref = run("git", "-C", str(runtime), "rev-parse", "HEAD").stdout.strip()
-        integration = source / "integrations/understand-anything/integration.yml"
-        original = integration.read_text()
-        self.addCleanup(integration.write_text, original)
-        patch = integration.parent / 'patches/offline-fixture.patch'
-        patch.parent.mkdir(parents=True)
-        patch.write_text('diff --git a/compatibility.txt b/compatibility.txt\n'
-                         '--- a/compatibility.txt\n+++ b/compatibility.txt\n'
-                         '@@ -1 +1 @@\n-unpatched\n+hardened\n')
-        integration.write_text(re.sub(r"  ref: [0-9a-f]{40}", f"  ref: {ref}", original).replace(
-            'patches/project-scope-and-git-hardening.patch', 'patches/offline-fixture.patch'))
-        links = self.project / '.agents/skills'
-        links.mkdir(parents=True)
-        for name in ('understand', 'understand-chat'):
-            (links / name).symlink_to(os.path.relpath(upstream / name, links))
-        # The exact pin and complete links are insufficient without the patch.
-        self.save()
-        self.assertNotIn('installation: install', self.config.read_text())
-        report = self.ready(agents=('codex',))
-        self.assertFalse(report['ready'])
-        self.assertTrue(any('compatibility patch' in issue for issue in report['issues']))
-        run('git', '-C', str(runtime), 'apply', '--unidiff-zero', str(patch))
-        (links / 'understand-chat').unlink()
-        self.save()
-        self.assertNotIn('installation: install', self.config.read_text())
-        self.assertFalse(self.ready(agents=('codex',))['ready'])
-        (links / 'understand-chat').symlink_to(os.path.relpath(upstream / 'understand-chat', links))
-        self.save()
+        self.config_file("integrations:\n  custom: keep\n  understand_anything:\n    installation: install\n")
+        self.write(".agent/runtime/understand-anything/repo/README.md")
+        self.assertTrue(self.ready(agents=("codex",))["ready"])
+        self.save("github-workflow")
         value = self.config.read_text()
-        self.assertIn('    installation: install\n', value)
-        self.assertIn(f'    ref: {ref}\n', value)
-        self.assertIn('    custom: keep-ua\n', value)
-        self.assertIn('  custom: keep\n', value)
-        client_links = self.project / '.claude/skills'
-        client_links.mkdir(parents=True)
-        for name in ('understand', 'understand-chat'):
-            (client_links / name).symlink_to(os.path.relpath(upstream / name, client_links))
-        self.write('.gitignore', '.agent/runtime/\n.agents/skills/understand*\n.claude/skills/understand*\n')
-        report = self.ready(agents=('codex', 'claude-code'))
-        self.assertTrue(report['ready'], report)
-        self.assertTrue(all(client['ready'] for client in report['clients']))
-        # Invalid observed runtime never erases old metadata or user modifications.
-        hardened.write_text('tampered\n')
-        self.assertFalse(self.ready(agents=('codex',))['ready'])
-        self.save()
-        self.assertEqual(self.config.read_text(), value)
-        self.assertEqual(hardened.read_text(), 'tampered\n')
-        hardened.write_text('hardened\n')
-        pinned_manifest = integration.read_text()
-        integration.write_text(pinned_manifest.replace(f'  ref: {ref}', '  ref: ' + '0' * 40))
-        self.assertFalse(self.ready(agents=('codex',))['ready'])
-        self.save()
-        self.assertEqual(self.config.read_text(), value)
-        integration.write_text(pinned_manifest)
-        self.assertTrue(self.ready(agents=('codex',))['ready'])
-        patch.unlink()
-        self.assertFalse(self.ready(agents=('codex',))['ready'])
-        self.save()
-        self.assertEqual(self.config.read_text(), value)
-        integration.write_text(original)
-        self.config_file('integrations:\n  understand_anything:\n    installation: skip\n')
-        self.save()
-        self.assertNotIn('installation: install', self.config.read_text())
-        self.assertFalse(self.ready(agents=('codex',))['ready'])
-        self.assertEqual(run('git', '-C', str(runtime), 'remote').stdout, '')
-        self.assertEqual(run('git', '-C', str(self.project), 'remote').stdout, '')
-        self.assertFalse(list(source.rglob('__pycache__')))
+        self.assertNotIn("understand_anything", value)
+        self.assertIn("integrations:\n  custom: keep\n", value)
+        self.assertFalse(list(source.rglob("__pycache__")))
 
 
 unittest.main(argv=[sys.argv[0]], verbosity=2)

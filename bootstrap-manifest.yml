@@ -2,9 +2,13 @@ schema_version: 5
 name: agent-project-bootstrap
 source_repository: blue126/agent-project-bootstrap
 
-# Bootstrap records a hash of every project file it writes in the target's
-# .agent/bootstrap.yml. --update replaces only files still matching that hash;
-# anything you edited is preserved unless --force is given.
+# A bare initialization writes only these files (CLAUDE.md only for Claude
+# Code). --update replaces a file only while it matches a version listed in
+# releases/managed-file-hashes.txt (regenerate with
+# scripts/record-managed-hashes.sh); anything you edited is preserved unless
+# --force is given. .agent/bootstrap.yml is written only when it records state
+# the files cannot show: an adopted workflow, the AI reviewer, a verified
+# Superpowers install, or governance.
 #
 # Documentation only: no code reads this block at runtime. The authoritative
 # list of managed files is the files=() array in scripts/bootstrap.sh. Keep the
@@ -14,21 +18,25 @@ project_files:
     destination: AGENTS.md
   - source: templates/CLAUDE.md
     destination: CLAUDE.md
-  - source: policies/core.md
-    destination: .agent/policies/core.md
-  - source: policies/git.md
-    destination: .agent/policies/git.md
-  - source: policies/workflow-selection.md
-    destination: .agent/policies/workflow-selection.md
-  - source: templates/runtime.gitignore
-    destination: .agent/runtime/.gitignore
-  - source: templates/skills.gitignore
-    destination: .agents/skills/.gitignore
-  - source: templates/sensitive-paths.txt
-    destination: .agent/governance/sensitive-paths.txt
+  - source: policies/policy.md
+    destination: .agent/policy.md
+
+# Files earlier versions wrote. --update offers to delete unedited copies.
+retired_project_files:
+  - .agent/policies/core.md
+  - .agent/policies/git.md
+  - .agent/policies/workflow-selection.md
+  - .agent/runtime/.gitignore
+  - .agents/skills/.gitignore
+  - .agent/governance/sensitive-paths.txt  # kept while governance is on
+managed_file_hashes: releases/managed-file-hashes.txt
+record:
+  path: .agent/bootstrap.yml
+  helper: scripts/lib/bootstrap-record.py
+  written_only_when_meaningful: true
 
 git_assets:
-  policy: policies/git.md
+  policy: policies/policy.md
   ignore_template: templates/project.gitignore
   configurator: scripts/configure-git-ignore.py
   application: reviewed_diff_and_snapshot_confirmation
@@ -65,6 +73,7 @@ governance:
     natural_language_is_gate_input: false
   sensitive_paths:
     source: templates/sensitive-paths.txt
+    written: when_governance_is_turned_on
     consumer_may_extend: true
   contract_tools:
     validation_configurator: scripts/configure-validation.sh
@@ -188,10 +197,6 @@ workflows:
   parallel_workflow_pack_installation: explicit_only_outside_wizard
 
 integrations:
-  - name: understand-anything
-    manifest: integrations/understand-anything/integration.yml
-    installation_default: prompt
-    scope: project
   - name: superpowers
     manifest: integrations/superpowers/integration.yml
     installation_default: when_no_known_workflow_and_explicitly_selected
@@ -220,11 +225,14 @@ github:
     - name: Protect main
       source: github/rulesets/protect-main.json
       target: refs/heads/main
-  # This records only a user's request for a post-bootstrap instruction. It does not configure GitHub App, authentication, secrets, remotes, providers, or workflows.
-  claude_auto_review:
+  # Records which AI reviews pull requests. Instruction only: it does not
+  # configure a GitHub App, Codex, authentication, secrets, or remotes.
+  ai_reviewer:
     opt_in: true
     eligible_workflow: github-workflow
-    selection: prompt
-    post_bootstrap_command: /install-github-app
+    choices: [none, claude, codex]
+    record: components.ai_reviewer
+    legacy_record: components.claude_auto_review
+    claude_setup: /install-github-app in Claude Code
+    codex_setup: enable code review for the repository in ChatGPT Codex settings
     action: instruction_only
-    external_configuration: user_runs_official_claude_code_installer
