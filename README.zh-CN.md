@@ -231,7 +231,7 @@ curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/do
 curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script configure-github --repo owner/repository
 ```
 
-幂等配置 Protect main 基础 Ruleset，要求 PR、解决审查线程并采用 squash，不要求正数审批票。项目 CI gates 基于下游自己的实际 evidence；本仓库的 self profile 不是下游默认设置。初始 governance 为 `validation: pending`、`auto_merge: disabled`，不会默认开启自动合并。
+幂等配置 Protect main 基础 Ruleset，要求 PR、解决审查线程并采用 squash，不要求正数审批票。项目 CI gates 基于下游自己的实际 evidence：必需检查必须在每个 PR 上都报告结果，`pull_request` 带 paths 过滤的 workflow、或会被 job 级 `if` 跳过的 job 都会被拒绝。这些 strict 门槛验证通过后，会打开仓库的 "Update branch" 按钮（`allow_update_branch`）。替换已有 Ruleset 前，会把可还原的 JSON 备份到 `.agent/runtime/github-backups/`。本仓库的 self profile 不是下游默认设置。初始 governance 为 `validation: pending`、`auto_merge: disabled`，不会默认开启自动合并。
 
 <details>
 <summary>高级：显式参数、其他目标目录与旧发布入口</summary>

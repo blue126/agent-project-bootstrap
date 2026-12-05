@@ -224,7 +224,17 @@ github:
   rulesets:
     - name: Protect main
       source: github/rulesets/protect-main.json
-      target: refs/heads/main
+      target: refs/heads/main  # rendered to the verified default branch
+    - name: Project CI gates
+      source: scripts/configure-github.sh --profile consumer
+      after: verified_ci_only
+  # Applied by the consumer profile only after its strict gates are verified.
+  repository_settings:
+    allow_update_branch: true
+    allow_auto_merge: explicit_flag_after_verified_gates
+    delete_branch_on_merge: unchanged
+  required_checks_must_report_on_every_pr: true  # no pull_request paths filters or job-level if
+  ruleset_backup_before_replace: .agent/runtime/github-backups/
   # Records which AI reviews pull requests. Instruction only: it does not
   # configure a GitHub App, Codex, authentication, secrets, or remotes.
   ai_reviewer:

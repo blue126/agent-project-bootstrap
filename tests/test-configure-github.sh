@@ -111,6 +111,24 @@ run_scenario param-drift
 grep -q -- '--method PUT' "${test_root}/param-drift.log"
 grep -q 'Updated active Protect main' "${test_root}/param-drift.out"
 
+# Without --backup-dir the previous ruleset is printed to stderr before a PUT.
+PATH="${mock_bin}:${PATH}" MOCK_SCENARIO=update MOCK_GH_LOG="${test_root}/update-stderr.log" \
+  MOCK_RULESET_FILE="${repo_root}/github/rulesets/protect-main.json" \
+  "${repo_root}/scripts/configure-github.sh" --repo acme/project > /dev/null 2> "${test_root}/update.err"
+grep -q 'previous Protect main ruleset 42' "${test_root}/update.err"
+grep -q '"name": "Protect main"' "${test_root}/update.err"
+
+# With --backup-dir the restorable JSON is saved before the PUT replaces it.
+PATH="${mock_bin}:${PATH}" MOCK_SCENARIO=merge-method-drift MOCK_GH_LOG="${test_root}/backup.log" \
+  MOCK_RULESET_FILE="${repo_root}/github/rulesets/protect-main.json" \
+  "${repo_root}/scripts/configure-github.sh" --repo acme/project --backup-dir "${test_root}/backups" > "${test_root}/backup.out"
+backup_file="$(find "${test_root}/backups" -name 'protect-main-42-*.json')"
+[[ -n "${backup_file}" ]] || { echo "ruleset backup was not written" >&2; exit 1; }
+jq -e 'keys == ["bypass_actors", "conditions", "enforcement", "name", "rules", "target"] and
+  (.rules[] | select(.type == "pull_request").parameters.allowed_merge_methods) == ["merge", "squash", "rebase"]' \
+  "${backup_file}" >/dev/null
+grep -q 'restore: gh api -X PUT repos/acme/project/rulesets/42' "${test_root}/backup.out"
+
 run_scenario merge-method-drift
 grep -q -- '--method PUT' "${test_root}/merge-method-drift.log"
 grep -q 'Updated active Protect main' "${test_root}/merge-method-drift.out"

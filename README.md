@@ -231,7 +231,7 @@ Once the remote project and branch exist, and this remote change has been author
 curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script configure-github --repo owner/repository
 ```
 
-This idempotently configures the baseline Protect main ruleset: pull requests, resolved review threads, and squash merges, without requiring a positive approval count. Project CI gates use the downstream project's own evidence; this repository's self profile is not the downstream default. Governance starts with `validation: pending` and `auto_merge: disabled`; auto-merge is not enabled by default.
+This idempotently configures the baseline Protect main ruleset: pull requests, resolved review threads, and squash merges, without requiring a positive approval count. Project CI gates use the downstream project's own evidence: a required check must report on every PR, so a workflow that filters `pull_request` by paths or a job skipped by a job-level `if` is refused. Once those strict gates are verified, the repository's "Update branch" button (`allow_update_branch`) is turned on. Before an existing ruleset is replaced, its restorable JSON is saved under `.agent/runtime/github-backups/`. This repository's self profile is not the downstream default. Governance starts with `validation: pending` and `auto_merge: disabled`; auto-merge is not enabled by default.
 
 <details>
 <summary>Advanced: explicit options, other target directories, and legacy publication</summary>

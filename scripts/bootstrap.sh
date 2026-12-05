@@ -626,7 +626,8 @@ if [[ "${create_github}" == true ]]; then
 fi
 
 if [[ "${configure_github}" == true ]]; then
-  "${repo_root}/scripts/configure-github.sh" --repo "${github_repository}"
+  "${repo_root}/scripts/configure-github.sh" --repo "${github_repository}" \
+    --backup-dir "${target_dir}/.agent/runtime/github-backups"
 fi
 
 skills_agent_flags=()

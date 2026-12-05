@@ -63,6 +63,16 @@ After all checks pass, use `git worktree remove <path>` without `--force`, then 
 
 Only if exact equality with `headRefOid` passed and `git branch -d` refuses because squash merging left the branch unrecognized as merged may the Agent use `git branch -D <branch>`. Before this fallback, verify the branch still has that exact HEAD and is not checked out in another worktree. Other deletion failures, a refusal caused by a rebase merge, or ancestry-only evidence do not authorize `-D`; preserve the branch and report why. Report the resources removed and any retained resources with their reasons.
 
+## Pull request merges
+
+Merging, enabling auto-merge, and updating a PR branch are remote writes: each needs explicit user authorization.
+
+- Before merging, confirm every check has finished and read the review conclusions and open threads. Resolve blocking findings first; a pending or skipped check is not a pass.
+- Enable auto-merge only when required status checks are effective on the target branch; without them GitHub merges immediately. Limit it to low-risk PRs that change only documentation, planning artifacts, or tests. Never enable it for infrastructure code (Terraform, Ansible, deployment configuration): run the real plan or `--check --diff`, report the result, and leave the merge to a person.
+- With strict required checks, auto-merge waits while the branch is behind the base branch and does not update it. Update with `gh pr update-branch` or the "Update branch" button, then let CI pass again.
+- A required check must report on every PR. Do not propose a check whose workflow filters `pull_request` by `paths`/`paths-ignore` or whose job a job-level `if` can skip; decide inside the job and report a result. Do not require third-party app checks, matrix jobs that can be skipped, or discovery helper jobs.
+- Deployment, release, and apply pipelines that write external systems are never PR validation or required checks.
+
 ## Decide by purpose, not by path or producer
 
 Track durable assets needed to understand, reproduce, operate, or maintain the shared project, subject to sensitivity and license review. Being generated, hidden, underscore-prefixed, installed by an Agent, or located in an `output` directory is not a reason by itself to exclude a file.

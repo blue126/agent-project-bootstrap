@@ -9,6 +9,7 @@ native_auto_merge="unchanged"
 project=""
 evidence_file=""
 with_pr_policy=false
+backup_dir=""
 dry_run=false
 ruleset_file="${repo_root}/github/rulesets/protect-main.json"
 api_version="2022-11-28"
@@ -16,7 +17,8 @@ api_version="2022-11-28"
 usage() {
   cat <<'EOF'
 Usage: scripts/configure-github.sh --repo OWNER/REPOSITORY [--enforcement active|evaluate|disabled]
-       [--profile baseline|self|consumer] [--native-auto-merge unchanged|enable|disable] [--dry-run]
+       [--profile baseline|self|consumer] [--native-auto-merge unchanged|enable|disable]
+       [--backup-dir DIR] [--dry-run]
        --profile consumer --project DIR --evidence FILE --repo OWNER/REPOSITORY
 
 The default baseline profile reconciles "Protect main" on the verified default
@@ -27,6 +29,10 @@ checks, preserving other rulesets. It requires an existing effective PR policy,
 or explicit --with-pr-policy to add a minimal unbypassed PR policy without rewriting existing protections.
 Native auto-merge changes require self or consumer. Consumer always validates
 CI evidence before writes; neither profile enrolls or merges any PR.
+Consumer also turns on allow_update_branch once its strict gates are verified.
+Before replacing an existing ruleset, its restorable JSON is saved to
+--backup-dir (consumer default: PROJECT/.agent/runtime/github-backups); without
+a backup directory it is printed to stderr instead.
 Dry-run permits remote reads but no remote writes. It is not an offline mode.
 Requires authenticated gh, jq, git, and permission to edit the selected settings.
 EOF
@@ -61,6 +67,11 @@ while [[ $# -gt 0 ]]; do
     --project|--evidence)
       [[ $# -ge 2 ]] || { echo "$1 requires a path" >&2; exit 2; }
       if [[ "$1" == --project ]]; then project="$2"; else evidence_file="$2"; fi
+      shift 2
+      ;;
+    --backup-dir)
+      [[ $# -ge 2 ]] || { echo "--backup-dir requires a directory" >&2; exit 2; }
+      backup_dir="$2"
       shift 2
       ;;
     --dry-run)
@@ -102,6 +113,10 @@ elif [[ "${native_auto_merge}" != unchanged ]]; then
 fi
 if [[ "${profile}" != consumer && ( -n "${project}" || -n "${evidence_file}" || "${with_pr_policy}" == true ) ]]; then
   echo "--project and --evidence require --profile consumer" >&2; exit 2
+fi
+
+if [[ -z "${backup_dir}" && "${profile}" == consumer ]]; then
+  backup_dir="${project}/.agent/runtime/github-backups"
 fi
 
 for command_name in gh jq git; do
@@ -151,6 +166,48 @@ find_self_ruleset() {
     return 1
   fi
   printf '%s' "${ids}"
+}
+
+# Save the restorable form of a ruleset before a PUT replaces it.
+backup_ruleset() {
+  local source="$1" id="$2" name slug target
+  [[ "${dry_run}" != true ]] || return 0
+  name="$(jq -r '.name' "${source}")"
+  slug="$(printf '%s' "${name}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//')"
+  if [[ -z "${backup_dir}" ]]; then
+    echo "No --backup-dir; previous ${name} ruleset ${id} follows (restore with PUT repos/${repository}/rulesets/${id}):" >&2
+    jq '{name, target, enforcement, bypass_actors, conditions, rules}' "${source}" >&2
+    return 0
+  fi
+  mkdir -p "${backup_dir}"
+  target="${backup_dir}/${slug:-ruleset}-${id}-$(date -u +%Y%m%dT%H%M%SZ).json"
+  jq '{name, target, enforcement, bypass_actors, conditions, rules}' "${source}" > "${target}"
+  echo "Backed up ${name} ruleset ${id} to ${target}"
+  echo "  restore: gh api -X PUT repos/${repository}/rulesets/${id} --input ${target}"
+}
+
+# Strict required checks make every merge outdate other PRs; keep the
+# "Update branch" button available. Called only after gates are verified.
+reconcile_update_branch() {
+  local current
+  current="$(api "repos/${repository}" --jq .allow_update_branch)"
+  [[ "${current}" == true || "${current}" == false ]] || {
+    echo "Unable to read repository allow_update_branch setting" >&2; return 1;
+  }
+  if [[ "${current}" == true ]]; then
+    echo "Update branch is already allowed for ${repository}"
+    return 0
+  fi
+  if [[ "${dry_run}" == true ]]; then
+    echo "Would PATCH repos/${repository}: allow_update_branch=true"
+    return 0
+  fi
+  jq -n '{allow_update_branch: true}' > "${work_dir}/update-branch.json"
+  api --method PATCH "repos/${repository}" --input "${work_dir}/update-branch.json" >/dev/null
+  [[ "$(api "repos/${repository}" --jq .allow_update_branch)" == true ]] || {
+    echo "allow_update_branch readback did not match" >&2; return 1;
+  }
+  echo "Update branch is allowed for ${repository}"
 }
 
 verify_self_baseline() {
@@ -262,6 +319,7 @@ configure_self() {
       echo "Would PUT repos/${repository}/rulesets/${gate_id} with:"
       jq . "${rendered_ruleset}"
     else
+      backup_ruleset "${gate_file}" "${gate_id}"
       api --method PUT "repos/${repository}/rulesets/${gate_id}" --input "${rendered_ruleset}" >/dev/null
       echo "Updated Self CI gates for ${repository}"
     fi
@@ -380,6 +438,7 @@ configure_consumer() {
       echo "Would PUT repos/${repository}/rulesets/${gate_id} with:"
       jq . "${rendered_ruleset}"
     else
+      backup_ruleset "${gate_file}" "${gate_id}"
       api --method PUT "repos/${repository}/rulesets/${gate_id}" --input "${rendered_ruleset}" >/dev/null
     fi
   else
@@ -392,7 +451,8 @@ configure_consumer() {
     fi
   fi
   if [[ "${dry_run}" == true ]]; then
-    echo "Dry-run: would verify effective PR policy and producer-bound Project CI gates before native auto-merge changes"
+    echo "Dry-run: would verify effective PR policy and producer-bound Project CI gates before repository setting changes"
+    reconcile_update_branch
     reconcile_native_auto_merge
     return
   fi
@@ -411,6 +471,7 @@ configure_consumer() {
       jq . "${work_dir}/protection.json" >&2; return 1;
     }
   echo "Verified active Project CI gates on ${repository}/${branch}; coverage is configured checks only"
+  reconcile_update_branch
   reconcile_native_auto_merge
 }
 
@@ -501,8 +562,8 @@ normalize_ruleset() {
   ' "$@"
 }
 
-api "repos/${repository}/rulesets/${ruleset_ids}" |
-  normalize_ruleset > "${current_file}"
+api "repos/${repository}/rulesets/${ruleset_ids}" > "${work_dir}/protect-main.json"
+normalize_ruleset "${work_dir}/protect-main.json" > "${current_file}"
 normalize_ruleset "${rendered_ruleset}" > "${desired_file}"
 
 if cmp -s "${current_file}" "${desired_file}"; then
@@ -514,6 +575,7 @@ if [[ "${dry_run}" == true ]]; then
   echo "Would PUT repos/${repository}/rulesets/${ruleset_ids} with:"
   jq . "${rendered_ruleset}"
 else
+  backup_ruleset "${work_dir}/protect-main.json" "${ruleset_ids}"
   api --method PUT "repos/${repository}/rulesets/${ruleset_ids}" \
     --input "${rendered_ruleset}" >/dev/null
   echo "Updated ${enforcement} Protect main ruleset for ${repository}"

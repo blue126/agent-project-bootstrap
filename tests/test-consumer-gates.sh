@@ -52,7 +52,10 @@ class ConsumerTests(unittest.TestCase):
     def test_create_verify_enable_and_repeat_are_idempotent(self):
         before = copy.deepcopy(self.state)
         self.invoke('--native-auto-merge', 'enable')
-        self.assertEqual([call['method'] for call in self.writes()], ['POST', 'PATCH'])
+        self.assertEqual([call['payload'] if call['method'] == 'PATCH' else call['method'] for call in self.writes()],
+                         ['POST', {'allow_update_branch': True}, {'allow_auto_merge': True}])
+        self.assertTrue(self.state['metadata']['allow_update_branch'])
+        self.assertFalse((self.project / '.agent/runtime/github-backups').exists())
         self.assertEqual(self.state['baseline'], before['baseline'])
         self.assertEqual(self.state['other'], before['other'])
         self.assertTrue(self.state['metadata']['allow_auto_merge'])
@@ -75,8 +78,14 @@ class ConsumerTests(unittest.TestCase):
         gate['rules'].append({'type': 'pull_request', 'parameters': {'required_approving_review_count': 4}})
         other = copy.deepcopy(self.state['other'])
         baseline = copy.deepcopy(self.state['baseline'])
-        self.invoke()
-        self.assertEqual([call['method'] for call in self.writes()], ['PUT'])
+        previous = copy.deepcopy(self.state['gate'])
+        result = self.invoke()
+        self.assertEqual([call['method'] for call in self.writes()], ['PUT', 'PATCH'])
+        backups = list((self.project / '.agent/runtime/github-backups').glob('project-ci-gates-77-*.json'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(json.loads(backups[0].read_text()),
+                         {key: previous[key] for key in ('name', 'target', 'enforcement', 'bypass_actors', 'conditions', 'rules')})
+        self.assertIn('restore: gh api -X PUT repos/acme/project/rulesets/77', result.stdout)
         parameters = self.state['gate']['rules'][-1]['parameters']
         self.assertEqual(len(parameters['required_status_checks']), 2)
         self.assertTrue(parameters['extra_server_policy'])
@@ -183,10 +192,27 @@ class ConsumerTests(unittest.TestCase):
     def test_disable_and_unchanged_do_not_enroll_prs(self):
         self.state['gate'] = self.gate()
         self.state['metadata']['allow_auto_merge'] = True
+        self.state['metadata']['allow_update_branch'] = True
         self.invoke('--native-auto-merge', 'disable')
         self.assertFalse(self.state['metadata']['allow_auto_merge'])
         self.assertEqual([call['payload'] for call in self.writes()], [{'allow_auto_merge': False}])
         self.assertFalse(any('/merge' in call['endpoint'] for call in self.calls()))
+
+    def test_update_branch_follows_verified_gates_only(self):
+        self.state['gate'] = self.gate()
+        self.invoke('--dry-run')
+        self.assertEqual(self.writes(), [])
+        self.assertFalse(self.state['metadata']['allow_update_branch'])
+        self.invoke()
+        self.assertEqual([call['payload'] for call in self.writes()], [{'allow_update_branch': True}])
+        self.log.unlink()
+        self.invoke()
+        self.assertEqual(self.writes(), [])
+        self.state['metadata']['allow_update_branch'] = False
+        self.state['checks'][0]['conclusion'] = 'failure'
+        self.log.unlink()
+        self.invoke(expected=1)
+        self.assertEqual(self.writes(), [])
 
     def test_self_scope_and_invalid_flags_not_relaxed(self):
         for extra in (('--repo', 'blue126/agent-project-bootstrap'), ('--enforcement', 'disabled'),

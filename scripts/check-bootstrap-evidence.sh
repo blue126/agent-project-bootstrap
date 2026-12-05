@@ -281,6 +281,73 @@ def discover_configuration():
     return configured
 
 
+def yaml_lines(text):
+    """(indent, key, inline value) for each mapping/list line. A deliberately small
+    reader for trigger filters and job conditions, not a general YAML parser."""
+    lines = []
+    for raw in text.splitlines():
+        line = re.sub(r'(^|\s)#.*$', '', raw).rstrip()
+        if not line.strip() or line.strip() in ('---', '...'):
+            continue
+        indent = len(line) - len(line.lstrip(' '))
+        body = line.strip()
+        if body.startswith('- '):
+            indent += 2
+            body = body[2:].strip()
+        match = re.match(r"""^(["']?)([^"':]+)\1\s*:(?:\s+(.*)|$)""", body)
+        if match:
+            lines.append((indent, match[2].strip(), (match[3] or '').strip()))
+        else:
+            lines.append((indent, None, body))
+    return lines
+
+
+def block(lines, start):
+    """Lines nested under lines[start]."""
+    indent, children = lines[start][0], []
+    for item in lines[start + 1:]:
+        if item[0] <= indent:
+            break
+        children.append(item)
+    return children
+
+
+def check_always_reports(path, context):
+    """A required check must report on every PR: reject a workflow whose pull_request
+    trigger filters by paths, and a job that a job-level if can skip as a whole."""
+    if not re.fullmatch(r'\.github/workflows/[^/]+\.ya?ml', path or ''):
+        raise Blocked(f'Cannot inspect the workflow file for check {context}: {path!r}')
+    lines = yaml_lines(git('show', f'{sha}:{path}').decode(errors='replace'))
+    for index, (indent, key, value) in enumerate(lines):
+        if indent != 0 or key not in ('on', 'true'):
+            continue
+        triggers = block(lines, index)
+        top = min((item[0] for item in triggers), default=0)
+        for position, item in enumerate(triggers):
+            if item[0] != top or item[1] not in ('pull_request', 'pull_request_target'):
+                continue
+            nested = [item] + block(triggers, position)
+            if (re.search(r'\bpaths(-ignore)?\b', item[2]) or
+                    any(part[1] in ('paths', 'paths-ignore') for part in nested[1:])):
+                raise Blocked(f'Workflow {path} filters pull_request by paths, so check {context} '
+                              'would not report on every PR; decide inside the job instead')
+    for index, (indent, key, value) in enumerate(lines):
+        if indent != 0 or key != 'jobs':
+            continue
+        jobs = block(lines, index)
+        top = min((item[0] for item in jobs), default=0)
+        for position, item in enumerate(jobs):
+            if item[0] != top or not item[1]:
+                continue
+            body = block(jobs, position)
+            level = min((part[0] for part in body), default=0)
+            fields = {part[1]: part[2] for part in body if part[0] == level and part[1]}
+            name = fields.get('name', '').strip('"\'') or item[1]
+            if name == context and 'if' in fields:
+                raise Blocked(f'Job for check {context} has a job-level if and can be skipped; '
+                              'decide inside the job and always report a result')
+
+
 def verify_checks(wanted, actions=True):
     available = pages(f'repos/{args.repo}/commits/{sha}/check-runs?filter=latest&per_page=100', 'check_runs')
     verified = []
@@ -310,6 +377,7 @@ def verify_checks(wanted, actions=True):
                      not any(pr.get('number') == number and pr.get('head', {}).get('sha') == sha for pr in workflow.get('pull_requests', [])))) or
                     (number is None and (workflow.get('event') not in ('push', 'workflow_dispatch') or workflow.get('head_branch') != branch))):
                 raise Blocked('Actions workflow is not a successful configured producer on this PR head')
+            check_always_reports(workflow.get('path'), item['context'])
             jobs = pages(f'repos/{args.repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100', 'jobs')
             bound = [job for job in jobs if job.get('id') == job_id]
             if (len(bound) != 1 or bound[0].get('check_run_url') != f'https://api.github.com/repos/{args.repo}/check-runs/{check["id"]}' or
