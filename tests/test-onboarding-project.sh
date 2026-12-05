@@ -444,6 +444,22 @@ class LocalProjectTests(unittest.TestCase):
         self.assertIn(record, self.config.read_text())
         self.assertNotIn("installation: install", self.config.read_text())
 
+    def test_links_left_by_removed_understand_anything_do_not_block(self):
+        self.baseline()
+        target = self.write(".agent/runtime/understand-anything/repo/understand-anything-plugin/skills/understand/SKILL.md")
+        links = self.project / ".agents/skills"
+        links.mkdir(parents=True)
+        (links / "understand").symlink_to(os.path.relpath(target.parent, links))
+        plan = self.cli("links", "--agents", "claude-code")
+        self.assertEqual(plan["links"], [])
+        report = self.ready(agents=("codex",))
+        self.assertTrue(report["ready"], report)
+        self.assertTrue(any("removed Understand Anything" in note for note in report["notes"]))
+        # Other runtime-backed entries stay unsafe.
+        other = self.write(".agent/runtime/other/skill/SKILL.md")
+        (links / "other").symlink_to(os.path.relpath(other.parent, links))
+        self.assertFalse(self.ready(agents=("codex",))["ready"])
+
     def test_retired_understand_anything_record_is_dropped(self):
         self.baseline()
         self.config_file("integrations:\n  custom: keep\n  understand_anything:\n    installation: install\n")

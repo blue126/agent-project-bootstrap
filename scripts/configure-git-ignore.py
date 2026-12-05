@@ -208,7 +208,12 @@ def proposal(root, migrate):
         ('CLAUDE.md', ('AGENTS.md',), '\nRead and follow `AGENTS.md` for shared project policies.\n'),
     ):
         old = read_policy(root, relative)
-        if old is not None and not any(reference in old.decode() for reference in references):
+        # The current policy path always counts; an earlier layout's path counts
+        # only while the file it names still exists.
+        present = [reference for reference in references
+                   if relative != 'AGENTS.md' or reference == POLICY_FILES[0]
+                   or read_policy(root, reference) is not None]
+        if old is not None and not any(reference in old.decode() for reference in present):
             change(relative, old.decode().rstrip('\n') + '\n' + addition)
     payload = {'project': str(root), 'migrate_skills': migrate, 'changes': changes, 'facts': facts}
     payload['token'] = digest(json.dumps(payload, sort_keys=True).encode())

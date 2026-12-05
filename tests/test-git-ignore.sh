@@ -158,6 +158,17 @@ class IgnoreTests(unittest.TestCase):
         self.assertIn('AGENTS.md', claude.read_text())
         self.assertEqual(self.invoke()['changes'], [])
 
+    def test_reference_to_a_missing_old_policy_is_not_accepted(self):
+        agents = self.write('AGENTS.md', '# Existing\nRead .agent/policies/git.md\n')
+        self.write('.agent/policy.md', 'Project policy\n')
+        self.apply()
+        self.assertIn('Read and follow `.agent/policy.md`', agents.read_text())
+        # While the old file still exists, its reference is enough.
+        legacy = self.write('AGENTS.md', '# Existing\nRead .agent/policies/git.md\n')
+        self.write('.agent/policies/git.md', 'Old policy\n')
+        self.assertFalse(any(change['path'] == 'AGENTS.md' for change in self.invoke()['changes']))
+        self.assertNotIn('.agent/policy.md', legacy.read_text())
+
     def test_symlink_policy_paths_rejected_without_writing_outside(self):
         outside = self.base / 'outside'
         outside.write_text('keep\n')

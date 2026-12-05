@@ -236,7 +236,13 @@ def skill_names(project, root, only=None):
         try:
             resolved = path_in(project, relative, links=True).resolve()
             if resolved.is_relative_to(project / ".agent/runtime"):
-                raise ValueError(f"Unsupported runtime-backed skill: {root}/{entry.name}")
+                # Links a removed Understand Anything install left behind are
+                # reported, not proposed for other clients or treated as unsafe.
+                legacy = project / ".agent/runtime/understand-anything"
+                if not resolved.is_relative_to(legacy):
+                    raise ValueError(f"Unsupported runtime-backed skill: {root}/{entry.name}")
+                runtime.append(entry.name)
+                continue
             if text(project, relative, links=True).strip():
                 names.append(entry.name)
         except (OSError, ValueError, RuntimeError):
@@ -389,7 +395,9 @@ def readiness(project, clients, agents, workflow):
                 scans[root] = skill_names(project, root)
             except (OSError, ValueError, RuntimeError):
                 scans[root] = ([], [f"Unsafe skill directory: {root}"], [])
-        names, errors, _ = scans[root]
+        names, errors, runtime = scans[root]
+        if runtime:
+            notes.append(f"{agent}: links left by the removed Understand Anything integration are ignored: {', '.join(runtime)}")
         for name in names:
             for relative in (f"{root}/{name}", f"{root}/{name}/SKILL.md"):
                 critical.setdefault(relative, set()).add(agent)

@@ -448,12 +448,22 @@ files=(
   "templates/AGENTS.md:AGENTS.md"
   "policies/policy.md:.agent/policy.md"
 )
-# CLAUDE.md belongs to Claude Code. A run follows the --agent selection; with
-# none given, a fresh run keeps the old default of writing it and an update
-# keeps it only where the project already has one. --agent with --update can
-# add CLAUDE.md for a newly selected Claude Code but never removes it.
+# CLAUDE.md belongs to Claude Code. Explicit --agent IDs decide; on an update
+# without them, recorded project_agents decide, then the file's presence. With
+# no selection at all a fresh run keeps the old default of writing it. An update
+# can add CLAUDE.md for a newly selected Claude Code but never removes it.
+recorded_agents=()
+if [[ "${update_mode}" == true ]]; then
+  while IFS= read -r client; do
+    [[ -z "${client}" ]] || recorded_agents+=("${client}")
+  done < <(printf '%s' "${record_state}" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["project_agents"]))')
+fi
 include_claude=true
-if [[ "${update_mode}" == true && ${#project_agents[@]} -eq 0 ]]; then
+if [[ "${update_mode}" == true && ${#project_agents[@]} -eq 0 && ${#recorded_agents[@]} -gt 0 ]]; then
+  include_claude=false
+  [[ ! -e "${target_dir}/CLAUDE.md" ]] || include_claude=true
+  for client in "${recorded_agents[@]}"; do [[ "${client}" != claude-code ]] || include_claude=true; done
+elif [[ "${update_mode}" == true && ${#project_agents[@]} -eq 0 ]]; then
   [[ -e "${target_dir}/CLAUDE.md" ]] || include_claude=false
 elif [[ "${update_mode}" == true && -e "${target_dir}/CLAUDE.md" ]]; then
   include_claude=true
@@ -484,35 +494,42 @@ legacy_files=(
   .agents/skills/.gitignore
 )
 
-# Check every managed destination and parent before any writes, including updates.
-for mapping in "${files[@]}" "manifest:.agent/bootstrap.yml" "manifest:.agent/governance/sensitive-paths.txt"; do
-  path="${target_dir}/${mapping#*:}"
+# True when no component of the project-relative path is a symbolic link, so
+# reading, replacing, or deleting it cannot reach outside the project.
+inside_project() {
+  local path="${target_dir}/$1"
   while [[ "${path}" != "${target_dir}" ]]; do
-    if [[ -L "${path}" ]]; then
-      echo "Refusing symbolic-link policy path: ${path}" >&2
-      exit 1
-    fi
+    [[ ! -L "${path}" ]] || return 1
     path="$(dirname "${path}")"
   done
+}
+
+# Check every managed destination and parent before any writes, including updates.
+for mapping in "${files[@]}" "manifest:.agent/bootstrap.yml" "manifest:.agent/governance/sensitive-paths.txt"; do
+  if ! inside_project "${mapping#*:}"; then
+    echo "Refusing symbolic-link policy path: ${target_dir}/${mapping#*:}" >&2
+    exit 1
+  fi
 done
 
 known_hashes="${repo_root}/releases/managed-file-hashes.txt"
 updated_files=()
 preserved_files=()
-removable_files=()
 kept_legacy_files=()
 
-# True when the file matches a version bootstrap has shipped for that path, or
-# the hash an older project recorded for it: unedited, so ours to replace.
+# True when the file is unedited, so ours to replace. A hash this project
+# recorded when bootstrap last wrote the file is the baseline when present;
+# otherwise any version bootstrap has shipped for that path counts.
 is_released_version() {
   local destination="$1" current="$2" recorded=""
-  if awk -F'\t' -v path="${destination}" -v hash="${current}" '$1 == path && $2 == hash { found = 1 } END { exit !found }' "${known_hashes}"; then
-    return 0
-  fi
   if [[ -n "${record_state:-}" ]]; then
     recorded="$(printf '%s' "${record_state}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["managed_files"].get(sys.argv[1], ""))' "${destination}")"
   fi
-  [[ -n "${recorded}" && "${recorded}" == "${current}" ]]
+  if [[ "${recorded}" =~ ^[0-9a-f]{64}$ ]]; then
+    [[ "${recorded}" == "${current}" ]]
+    return
+  fi
+  awk -F'\t' -v path="${destination}" -v hash="${current}" '$1 == path && $2 == hash { found = 1 } END { exit !found }' "${known_hashes}"
 }
 
 install_managed_file() {
@@ -542,27 +559,8 @@ if [[ "${update_mode}" == true ]]; then
     fi
   done
 
-  governance_active="$(printf '%s' "${record_state}" | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["governance_active"]).lower())')"
-  candidates=("${legacy_files[@]}")
-  # The sensitive-path list belongs to governance; keep it while governance is on.
-  [[ "${governance_active}" == true ]] || candidates+=(.agent/governance/sensitive-paths.txt)
-  for destination in "${candidates[@]}"; do
-    path="${target_dir}/${destination}"
-    [[ -f "${path}" && ! -L "${path}" ]] || continue
-    # Removing an ignore file that still ignores something would expose those
-    # files; only the comment-only Skills file is safe to drop here. Legacy
-    # blanket rules go through the reviewed configure-git-ignore migration.
-    if [[ "${destination}" == .agents/skills/.gitignore ]] && ! cmp -s "${path}" "${repo_root}/templates/skills.gitignore"; then
-      echo "Preserved Skill ignore boundary: ${destination}; review migration with configure-git-ignore.py"
-      continue
-    fi
-    if is_released_version "${destination}" "$(hash_file "${path}")"; then
-      removable_files+=("${destination}")
-    else
-      kept_legacy_files+=("${destination}")
-    fi
-  done
 else
+  conflicts=()else
   conflicts=()
   for mapping in "${files[@]}"; do
     destination="${mapping#*:}"
@@ -605,8 +603,7 @@ if [[ "${governance_observe_mode}" == install ]]; then
   "${record_helper[@]}" --project "${target_dir}" ensure-governance >/dev/null || exit 1
   record_args+=(--governance-observe "${governance_observe_runtime_sha}")
 fi
-record_result="$("${record_helper[@]}" "${record_args[@]}")" || exit 1
-record_status="$(printf '%s' "${record_result}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
+"${record_helper[@]}" "${record_args[@]}" >/dev/null || exit 1
 # Governance files are not in the released hash history; record what we wrote.
 if [[ -f "${target_dir}/${observe_caller}" ]] &&
    cmp -s "${repo_root}/templates/github/governance-observe.yml" "${target_dir}/${observe_caller}"; then
@@ -657,8 +654,66 @@ if [[ "${superpowers_mode}" == install ]]; then
     cd "${target_dir}"
     npx "skills@${skills_cli_version}" add "${superpowers_upstream%.git}/tree/${superpowers_tag}" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
   )
-  "${record_helper[@]}" --project "${target_dir}" write \
-    --superpowers "${superpowers_upstream%.git}" "${superpowers_tag}" "${superpowers_ref}" >/dev/null || exit 1
+  # Record the install only when the project now has its entry; a global-scope
+  # choice leaves nothing in the project for rehydrate to restore.
+  if python3 "${repo_root}/scripts/lib/onboarding-project.py" --project "${target_dir}" clients |
+     python3 -c 'import json,sys; sys.exit(0 if "superpowers" in json.load(sys.stdin)["installed_workflows"] else 1)'; then
+    superpowers_record=(--superpowers "${superpowers_upstream%.git}" "${superpowers_tag}" "${superpowers_ref}")
+    [[ ${#project_agents[@]} -eq 0 ]] || superpowers_record+=(--agents "${project_agents[@]}")
+    "${record_helper[@]}" --project "${target_dir}" write "${superpowers_record[@]}" >/dev/null || exit 1
+  else
+    echo "Superpowers left no project entry (global scope or cancelled); its installation was not recorded."
+  fi
+fi
+
+# Decide which files earlier versions wrote can go, now that every record
+# write for this run is done.
+removals=()
+removal_hashes=()
+if [[ "${update_mode}" == true ]]; then
+  record_state="$("${record_helper[@]}" --project "${target_dir}" read)" || exit 1
+  record_flag() { printf '%s' "${record_state}" | python3 -c 'import json,sys; print(str(json.load(sys.stdin)[sys.argv[1]]).lower())' "$1"; }
+  governance_active="$(record_flag governance_active)"
+  # An installed governance caller reads the record and sensitive-path list.
+  for caller in "${observe_caller}" .github/workflows/repo-validation.yml; do
+    [[ ! -e "${target_dir}/${caller}" ]] || governance_active=true
+  done
+  candidates=("${legacy_files[@]}")
+  [[ "${governance_active}" == true ]] || candidates+=(.agent/governance/sensitive-paths.txt)
+  for destination in "${candidates[@]}"; do
+    path="${target_dir}/${destination}"
+    inside_project "${destination}" || continue
+    [[ -f "${path}" ]] || continue
+    # Removing an ignore file that still ignores something would expose those
+    # files; only the comment-only Skills file is safe to drop here. Legacy
+    # blanket rules go through the reviewed configure-git-ignore migration.
+    if [[ "${destination}" == .agents/skills/.gitignore ]] && ! cmp -s "${path}" "${repo_root}/templates/skills.gitignore"; then
+      echo "Preserved Skill ignore boundary: ${destination}; review migration with configure-git-ignore.py"
+      continue
+    fi
+    # The runtime ignore file is redundant only once the root .gitignore covers it.
+    if [[ "${destination}" == .agent/runtime/.gitignore ]] &&
+       ! grep -Eqx '/?\.agent/runtime/?' "${target_dir}/.gitignore" 2>/dev/null; then
+      echo "Kept ${destination}: add /.agent/runtime/ to .gitignore first (the wizard proposes it)."
+      continue
+    fi
+    # A preserved AGENTS.md may still point at an old policy file.
+    if [[ "${destination}" == .agent/policies/* && -f "${target_dir}/AGENTS.md" ]] &&
+       grep -Fq "${destination}" "${target_dir}/AGENTS.md"; then
+      kept_legacy_files+=("${destination} (still referenced by AGENTS.md)")
+      continue
+    fi
+    if is_released_version "${destination}" "$(hash_file "${path}")"; then
+      removals+=("${destination}")
+      removal_hashes+=("$(hash_file "${path}")")
+    else
+      kept_legacy_files+=("${destination}")
+    fi
+  done
+  if [[ -f "${target_dir}/.agent/bootstrap.yml" && "$(record_flag meaningful)" == false && "${governance_active}" == false ]]; then
+    removals+=(.agent/bootstrap.yml)
+    removal_hashes+=("$(hash_file "${target_dir}/.agent/bootstrap.yml")")
+  fi
 fi
 
 if [[ "${update_mode}" == true ]]; then
@@ -680,15 +735,13 @@ if [[ "${update_mode}" == true ]]; then
     echo "Re-run with --force to replace them: $(toolkit_command bootstrap --target "${target_dir}" --update --force)"
   fi
   if [[ ${#kept_legacy_files[@]} -gt 0 ]]; then
-    echo "Earlier versions wrote these files; you edited them, so they stay. Merge anything you need into AGENTS.md, then delete them:"
+    echo "Earlier versions wrote these files and they stay (edited, or still referenced). Merge anything you need into AGENTS.md, then delete them:"
     printf '  %s\n' "${kept_legacy_files[@]}"
   fi
   if [[ -f "${target_dir}/AGENTS.md" ]] && grep -q '\.agent/policies/' "${target_dir}/AGENTS.md"; then
     echo "AGENTS.md still points at .agent/policies/; the policy now lives in .agent/policy.md."
   fi
   # Removing files is a separate decision: ask, and never delete without a terminal.
-  removals=("${removable_files[@]+"${removable_files[@]}"}")
-  [[ "${record_status}" != obsolete ]] || removals+=(.agent/bootstrap.yml)
   if [[ ${#removals[@]} -gt 0 ]]; then
     echo "No longer needed (unedited copies from an earlier version, or a record with nothing left to hold):"
     printf '  %s\n' "${removals[@]}"
@@ -698,11 +751,31 @@ if [[ "${update_mode}" == true ]]; then
     fi
     case "${remove_choice}" in
       y|Y|yes|YES)
-        for destination in "${removals[@]}"; do rm -f -- "${target_dir:?}/${destination}"; done
-        for directory in .agent/policies .agent/runtime .agent/governance .agents/skills .agents; do
-          rmdir "${target_dir}/${directory}" 2>/dev/null || true
+        # Act only on what was shown: stop if anything changed while asking.
+        changed=false
+        for index in "${!removals[@]}"; do
+          destination="${removals[${index}]}"
+          if ! inside_project "${destination}" || [[ ! -f "${target_dir}/${destination}" ]] ||
+             [[ "$(hash_file "${target_dir}/${destination}")" != "${removal_hashes[${index}]}" ]]; then
+            changed=true
+          fi
         done
-        echo "Deleted. Nothing was staged or committed." ;;
+        if [[ "${governance_active}" == false ]]; then
+          for caller in "${observe_caller}" .github/workflows/repo-validation.yml; do
+            [[ ! -e "${target_dir}/${caller}" ]] || changed=true
+          done
+          record_state="$("${record_helper[@]}" --project "${target_dir}" read)" || changed=true
+          [[ "$(record_flag governance_active)" == false ]] || changed=true
+        fi
+        if [[ "${changed}" == true ]]; then
+          echo "The project changed while waiting for confirmation; nothing was deleted. Run --update again."
+        else
+          for destination in "${removals[@]}"; do rm -f -- "${target_dir:?}/${destination}"; done
+          for directory in .agent/policies .agent/runtime .agent/governance .agents/skills .agents; do
+            inside_project "${directory}" && rmdir "${target_dir}/${directory}" 2>/dev/null || true
+          done
+          echo "Deleted. Nothing was staged or committed."
+        fi ;;
       *)
         echo "Left in place. Delete them yourself when ready; nothing depends on them." ;;
     esac

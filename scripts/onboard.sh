@@ -276,7 +276,12 @@ if confirm '建立或更新上述项目基础配置？'; then
   mkdir -p "${target_dir}"
   # Refresh or create the policy files first, then save the selection. The
   # selection is written to .agent/bootstrap.yml only when it holds something
-  # the files cannot show, such as an adopted workflow.
+  # the files cannot show, such as an adopted workflow. If another session
+  # changed the record since this wizard read it, stop before changing files.
+  if [[ "$(record_token)" != "$(printf '%s' "${state}" | jq -r '.config_sha256 // "missing"')" ]]; then
+    ui_warning '项目配置在本次运行期间被修改；未写入任何内容，请重新运行。'
+    exit 1
+  fi
   if [[ "$(printf '%s' "${state}" | jq -r '.configured')" == true ]]; then
     update_args=(--target "${target_dir}" --update)
     for client in "${project_agents[@]}"; do update_args+=(--agent "${client}"); done

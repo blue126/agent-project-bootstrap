@@ -54,56 +54,93 @@ def blocks(lines, indent=0):
     return merger.entries(lines, indent)
 
 
+def bare(key):
+    return key.strip().strip("'\"")
+
+
 def meaningful_lines(lines):
     return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 
+def find(found, key):
+    """Look a key up whether or not the file quoted it."""
+    for name, block in found.items():
+        if bare(name) == key:
+            return name, block
+    return None, None
+
+
 def get(lines, *path, indent=0):
     _, found = blocks(lines, indent)
-    block = found.get(path[0])
+    _, block = find(found, path[0])
     if block is None or len(path) == 1:
         return block
     return get(block[1:], *path[1:], indent=indent + 2)
+
+
+def inline(block):
+    return re.split(r"\s+#", block[0].split(":", 1)[1], maxsplit=1)[0].strip()
 
 
 def value(lines, *path):
     block = get(lines, *path)
     if not block:
         return None
-    text = block[0].split(":", 1)[1].split(" #", 1)[0].strip()
-    return text.strip("'\"") or None
+    return inline(block).strip("'\"") or None
 
 
 def drop(lines, *path, indent=0):
     prefix, found = blocks(lines, indent)
-    key = path[0]
-    if key not in found:
+    key, block = find(found, path[0])
+    if key is None:
         return lines
     if len(path) == 1:
         del found[key]
     else:
-        inner = drop(found[key][1:], *path[1:], indent=indent + 2)
+        inner = drop(block[1:], *path[1:], indent=indent + 2)
         if meaningful_lines(inner):
-            found[key] = found[key][:1] + inner
+            found[key] = block[:1] + inner
         else:
             del found[key]
-    return prefix + [line for block in found.values() for line in block]
+    return prefix + [line for entry in found.values() for line in entry]
+
+
+def check_supported(lines):
+    """Refuse flow-style mappings we cannot merge without losing their contents."""
+    _, top = blocks(lines)
+    for name, block in top.items():
+        if bare(name) != "project_agents" and inline(block)[:1] in ("{", "["):
+            raise ValueError(f"Unsupported inline value for {bare(name)} in .agent/bootstrap.yml; edit it into block form first")
 
 
 def prune(lines):
     """Drop entries this version no longer owns and convert renamed ones."""
+    check_supported(lines)
     if value(lines, "components", "claude_auto_review") == "selected" and not get(lines, "components", "ai_reviewer"):
         lines = merger.merge(lines, ["components:\n", "  ai_reviewer: claude\n"])
-    for path in (("components", "claude_auto_review"), ("components", "curated_skills"),
-                 ("components", "workflow_pack"), ("integrations", "understand_anything")):
+    retired = [("components", "claude_auto_review"), ("components", "workflow_pack"),
+               ("integrations", "understand_anything")]
+    # A checkout-installed Curated Skills choice has no lock entry; keep it for rehydrate.
+    if value(lines, "components", "curated_skills") != "install":
+        retired.append(("components", "curated_skills"))
+    for path in retired:
         lines = drop(lines, *path)
     managed = get(lines, "managed_files")
     if managed is not None:
         _, entries = blocks(managed[1:], 2)
         for name in entries:
-            if name.strip("'\"") in LEGACY_MANAGED:
-                lines = drop(lines, "managed_files", name)
+            if bare(name) in LEGACY_MANAGED:
+                lines = drop(lines, "managed_files", bare(name))
     return lines
+
+
+# Entries that carry no information when they hold these values.
+DISPOSABLE = {
+    "components": {"ai_reviewer": {"none"}, "governance_observe": {"skip"}, "curated_skills": {"skip"},
+                   "workflow_pack": None, "claude_auto_review": {"skipped"}},
+    "superpowers": {"installation": {"skip"}, "upstream": None, "tag": None, "ref": None},
+    "governance": {key: {default} for key, default in GOVERNANCE_DEFAULTS},
+}
 
 
 def governance_active(lines):
@@ -119,29 +156,65 @@ def governance_active(lines):
             return True
     governance = get(lines, "governance")
     return governance is not None and any(
-        key.startswith("repo_validation") for key in blocks(governance[1:], 2)[1])
+        bare(key).startswith("repo_validation") for key in blocks(governance[1:], 2)[1])
 
 
 def meaningful(lines):
-    """Whether the record holds anything a project's files cannot tell us."""
+    """Whether the record holds anything a project's files cannot tell us.
+
+    Only entries known to be disposable defaults count as empty; anything else,
+    including keys a user or a later version added, keeps the record."""
     _, top = blocks(lines)
-    if any(key not in KNOWN_TOP for key in top):
-        return True
-    return ((value(lines, "workflow_id") or "none") != "none"
-            or (value(lines, "components", "ai_reviewer") or "none") != "none"
-            or value(lines, "superpowers", "installation") == "install"
-            or governance_active(lines))
+    for name, block in top.items():
+        key = bare(name)
+        if key in ("schema_version", "source", "project_agents"):
+            continue
+        if key == "workflow_id":
+            if (value(lines, "workflow_id") or "none") != "none":
+                return True
+            continue
+        if key == "managed_files":
+            if meaningful_lines(block[1:]):
+                return True
+            continue
+        if key == "integrations":
+            if meaningful_lines(drop(block[1:], "understand_anything", indent=2)):
+                return True
+            continue
+        allowed = DISPOSABLE.get(key)
+        if allowed is None:
+            return True
+        for child_name, child_block in blocks(block[1:], 2)[1].items():
+            child = bare(child_name)
+            if child not in allowed:
+                return True
+            values = allowed[child]
+            if values is not None and inline(child_block).strip("'\"") not in values:
+                return True
+    return False
+
+
+def safe(project, relative):
+    """Refuse a path any component of which is a symbolic link."""
+    path = project
+    for part in Path(relative).parts:
+        path = path / part
+        if path.is_symlink():
+            raise ValueError(f"Refusing symbolic-link path: {relative}")
+    return path
 
 
 def read(project):
-    path = project / RECORD
-    if not path.is_file():
+    path = safe(project, RECORD)
+    if not path.exists():
         return [], False
+    if not path.is_file():
+        raise ValueError("Bootstrap record must be a regular file")
     return path.read_text().splitlines(keepends=True), True
 
 
 def write(project, lines):
-    path = project / RECORD
+    path = safe(project, RECORD)
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
     with tempfile.NamedTemporaryFile("w", prefix=".bootstrap-", dir=path.parent, delete=False) as stream:
@@ -165,12 +238,21 @@ def summary(project):
     block = get(lines, "managed_files")
     if block is not None:
         for name, entry in blocks(block[1:], 2)[1].items():
-            managed[name] = entry[0].split(":", 1)[1].strip()
+            managed[bare(name)] = inline(entry).strip("'\"")
+    agents = []
+    block = get(lines, "project_agents")
+    if block is not None:
+        try:
+            agents = json.JSONDecoder().raw_decode(inline(block))[0]
+        except ValueError:
+            agents = []
     return {
         "exists": exists,
         "workflow": value(lines, "workflow_id") or "none",
         "ai_reviewer": reviewer or "none",
         "superpowers": value(lines, "superpowers", "installation") or "skip",
+        "curated_skills": value(lines, "components", "curated_skills") or "skip",
+        "project_agents": agents if isinstance(agents, list) else [],
         "governance_observe": value(lines, "components", "governance_observe") or "skip",
         "governance": {key: value(lines, "governance", key) or default for key, default in GOVERNANCE_DEFAULTS},
         # Judge legacy records by what this version would keep of them.
@@ -223,7 +305,7 @@ def governance_defaults(lines):
 def command_ensure_governance(project):
     lines, _ = read(project)
     write(project, header(governance_defaults(prune(lines))))
-    policy = project / SENSITIVE_PATHS
+    policy = safe(project, SENSITIVE_PATHS)
     if not policy.exists():
         policy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SOURCE / "templates/sensitive-paths.txt", policy)
@@ -261,9 +343,6 @@ def main():
         project = Path(args.project).resolve()
         if not project.is_dir():
             raise ValueError("Project must be an existing directory")
-        record = project / RECORD
-        if record.is_symlink() or (record.exists() and not record.is_file()):
-            raise ValueError("Bootstrap record must be a regular file")
         if args.command == "read":
             result = summary(project)
         elif args.command == "ensure-governance":

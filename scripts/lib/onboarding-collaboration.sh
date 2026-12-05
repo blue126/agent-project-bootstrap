@@ -151,7 +151,10 @@ run_collaboration() {
     --option codex 'ChatGPT · Codex 代码审查（在 Codex 设置中为仓库开启）' \
     --option none '暂不使用 AI 审查' --selected "${recorded_reviewer}")" || return $?
   if [[ "${reviewer}" != "${recorded_reviewer}" ]]; then
-    python3 "${repo_root}/scripts/lib/bootstrap-record.py" --project "${target_dir}" write --ai-reviewer "${reviewer}" >/dev/null \
+    # Keep the clients confirmed this run, in case this creates the record.
+    reviewer_args=(--project "${target_dir}" write --ai-reviewer "${reviewer}")
+    [[ -z "${project_agents[*]:-}" ]] || reviewer_args+=(--agents "${project_agents[@]}")
+    python3 "${repo_root}/scripts/lib/bootstrap-record.py" "${reviewer_args[@]}" >/dev/null \
       || ui_warning '审查选择未能写入 .agent/bootstrap.yml。'
   fi
   case "${reviewer}" in
