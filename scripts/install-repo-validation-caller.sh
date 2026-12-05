@@ -28,7 +28,8 @@ done
 project_dir="$(cd "${project_dir}" && pwd)"
 config="${project_dir}/.agent/bootstrap.yml"
 destination="${project_dir}/${destination_relative}"
-[[ -f "${config}" ]] || { echo "Project has no bootstrap configuration" >&2; exit 1; }
+# Governance files are created on first use; existing values are kept.
+python3 "${repo_root}/scripts/lib/bootstrap-record.py" --project "${project_dir}" ensure-governance >/dev/null || exit 1
 "${repo_root}/scripts/check-governance-readiness.sh" --project "${project_dir}" >/dev/null
 
 hash_file() {

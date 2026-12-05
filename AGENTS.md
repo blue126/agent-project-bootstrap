@@ -20,13 +20,13 @@ Supported client applications are `codex`, `opencode`, and `claude-code`. Codex 
 
 When a user makes a generic bootstrap request without already specifying every choice, do not choose for them and do not recreate the installer as a chat questionnaire. In particular, do not ask the user to reply with a custom configuration string such as `workflow=..., repo-skills=...`.
 
-Instead, guide the user through the README quick start: acquire the toolkit first (reuse an existing checkout without overwriting it), enter their own project root, then run the interactive command. With the README's example checkout location:
+Instead, guide the user through the README quick start: enter their own project root, then run the one-line launcher. It runs the pinned release from a temporary directory and removes it afterwards; no toolkit checkout is needed:
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash
 ```
 
-The default target is the current working directory, not the toolkit directory. Omit `--target` on the primary path; use `--target DIR` only for a different project. If the toolkit lives elsewhere, use its verified script path rather than presenting an unexplained placeholder. Confirm the displayed target path before starting, then wait for the user's result. Do not route a full project-bootstrap request to the Skills-only installer.
+The default target is the current working directory, not the toolkit directory. Omit `--target` on the primary path; use `--target DIR` only for a different project. Pass further options after `bash -s --`; run other user-facing toolkit scripts with `bash -s -- --script NAME`. Confirm the displayed target path before starting, then wait for the user's result. Do not route a full project-bootstrap request to the Skills-only installer.
 
 Explain local-first stateless onboarding: introduction, explicit client selection, workflow choice, workflow and optional Skills installation, project policy and local Git setup, then local readiness and first-task instructions. GitHub/CI/review/protection are an optional continuation after the local summary, not prerequisites for starting work. Even an existing GitHub origin must not be contacted before collaboration opt-in. A later run rechecks project state; it does not restore a wizard position. Describe effects before mutations; do not claim the source checkout already has components installed or that local entry files prove client-session loading.
 
@@ -34,7 +34,7 @@ The wizard detects only `github-workflow`, `superpowers`, and `bmad`. Preserve d
 
 Always show the project-client chooser, even with saved preferences or one detected client. Reuse only the user's confirmed IDs via native `--agent`; Universal means shared-directory compatibility, not all clients. Always offer ordinary Skills, including after a workflow install or on reruns. Keep native scope/method/confirmation UI and TTY streams intact; skills@1.5.23 add has no --project flag, and -y/--all or clearing Agent detection cannot substitute for interaction. Persist `project_agents` only at the confirmed configuration-write boundary; selections, observed installation, activation, and verified capability remain separate.
 
-For projects connected to GitHub, Claude Auto Review setup is optional and requires user completion in the project session; onboarding verifies its actual review feedback on return. A selected value only records that the user wants the follow-up instruction; it does not authorize an Agent to run `/install-github-app`, install a GitHub App, configure authentication or secrets, create a remote, or mutate GitHub configuration. `github-workflow` remains in the Curated Skills catalog; ordinary Skills are a separate choice from the workflow installation.
+For projects connected to GitHub, an AI pull-request reviewer is optional: the user chooses Claude (the Claude GitHub App, installed with `/install-github-app` in Claude Code) or ChatGPT (Codex code review, enabled in Codex settings), and onboarding verifies actual review feedback on a PR. The recorded `components.ai_reviewer` only says which reviewer the user wants; it does not authorize an Agent to run `/install-github-app`, install a GitHub App, enable Codex, configure authentication or secrets, create a remote, or mutate GitHub configuration. `github-workflow` remains in the Curated Skills catalog; ordinary Skills are a separate choice from the workflow installation.
 
 The user must run the command themselves in a regular terminal session such as Terminal.app or iTerm. Do not execute `npx skills add` in an Agent-owned process, do not unset `AI_AGENT` or `CODEX_*` variables, and do not claim that a selector running in an Agent tool PTY is visible in the user's terminal. The `skills` CLI detects Agent environments and may switch to non-interactive installation even when a PTY exists.
 
@@ -48,15 +48,13 @@ Use non-interactive bootstrap flags only when the user already supplied the choi
 
 Do not present Superpowers as a peer category to all third-party Skills. Internally it remains a managed upstream integration and the install source for the `superpowers` workflow pack. The wizard offers at most one missing known workflow, not parallel workflow-pack installation. Multiple installed packs may coexist by explicit request outside that flow; only one may be active for a task.
 
-Understand Anything is a separate optional managed integration in the standard flow. Install it only into the target project's `.agent/runtime/` and canonical `.agents/skills/`, with additional project-local `.claude/skills/` links when Claude Code is explicitly selected; never use its upstream global installer or write to user-level Skill/plugin directories. Explain that an existing codebase can benefit from a code map, while an empty project has little to analyze yet. Installation does not mean analysis has run or a knowledge graph exists.
-
 If onboarding is interrupted or an external task finishes, tell the user to rerun the same bootstrap command. It rechecks observable project state; no onboarding progress, skip decision, credential, or authorization is persisted outside the project. Tests must not rely on a user-level onboarding state directory.
 
 Onboarding GitHub setup uses `scripts/create-github.sh --create-only` or `--attach-only`, with an explicit repository and explicit visibility for creation. It never stages, commits, or pushes. The legacy explicit publication mode remains separate and requires the user's authorization. Local checks, remote CI, review, and enforced protection are separate evidence; missing evidence must remain pending or blocked, never be reported as verified. The repository-only self profile is not a consumer default, and sensitive governance remains manual.
 
 ## Updating a bootstrapped project
 
-Bootstrap records a hash of every file it writes in the target's `.agent/bootstrap.yml`. `scripts/bootstrap.sh --target DIR --update` refreshes only files still matching those hashes and reports the ones it left alone. It preserves recorded selections and metadata, so it needs no other arguments. Update never re-runs an installer and rejects installation or Git-mutation flags; it is not an onboarding restart.
+A bare initialization writes `AGENTS.md`, `.agent/policy.md` and, for Claude Code, `CLAUDE.md`; `.agent/bootstrap.yml` exists only when it records an adopted workflow, the AI reviewer, a verified Superpowers install, or governance. `--update` refreshes a managed file only while it matches a version in `releases/managed-file-hashes.txt` and reports the ones it left alone. It offers to delete unedited files earlier versions wrote, and deletes nothing without the user's terminal confirmation. It preserves recorded selections and metadata, so it needs no other arguments. Update never re-runs an installer and rejects installation or Git-mutation flags; it is not an onboarding restart.
 
 Never pass `--force` to resolve a reported conflict on your own: it discards the user's edits to that file. Show them the diff and let them decide.
 
@@ -64,7 +62,8 @@ Never pass `--force` to resolve a reported conflict on your own: it discards the
 
 - `skills/`: independently distributable Skills.
 - `integrations/`: metadata and compatibility policy for upstream projects we do not own.
-- `policies/`: cross-agent project policy copied by bootstrap.
+- `policies/policy.md`: cross-agent project policy installed as `.agent/policy.md`.
+- `releases/managed-file-hashes.txt`: every shipped version of each managed file, regenerated by `scripts/record-managed-hashes.sh` when a template or policy changes.
 - `templates/`: project-root instruction files copied by bootstrap.
 - `bootstrap-manifest.yml`: versioned component and workflow contract.
 - `scripts/bootstrap.sh`: project initialization and `--update` entry point.
@@ -75,14 +74,14 @@ Never pass `--force` to resolve a reported conflict on your own: it discards the
 
 - Store each Skill under `skills/<kebab-case-name>/SKILL.md`.
 - Keep managed integrations pinned to immutable known-good refs; do not fork or vendor upstream source without an explicit decision.
-- Keep workflow frameworks opt-in and mutually exclusive according to `policies/workflow-selection.md`.
+- Keep workflow frameworks opt-in and mutually exclusive according to the workflow-selection section of `policies/policy.md`.
 - Treat template `AGENTS.md` as cross-agent policy; template `CLAUDE.md` may contain only Claude-specific additions and must reference `AGENTS.md`.
 - Write Skill instructions and code comments in English unless the Skill intentionally targets Chinese interaction. Keep `README.md` as the default English entry point and `README.zh-CN.md` as its Chinese counterpart, with reciprocal language links and equivalent commands/safety guidance. Other user documentation remains in Chinese unless explicitly requested otherwise.
 - Put reusable domain material in `references/`; keep deterministic operations in idempotent `scripts/`.
 - Preserve `third-party-sources.yml` compatibility and record source, commit, license, and local modifications before vendoring or forking a Skill.
 - Verify relative references, shell syntax, and bootstrap behavior after every change.
 - Keep remote GitHub configuration explicit, idempotent, and scoped to a verified `OWNER/REPOSITORY`; never infer a mutation target from a missing remote.
-- Follow `policies/git.md` for asset classification, ignore-rule changes, and pre-commit review. Track shareable project assets by purpose, not whether they are hidden, installed, or generated; policy installation does not verify the first commit.
+- Follow `policies/policy.md` for asset classification, ignore-rule changes, and pre-commit review. Track shareable project assets by purpose, not whether they are hidden, installed, or generated; policy installation does not verify the first commit.
 - Never commit credentials, conversation transcripts, personal assessment records, or persistent user memory. Formal project findings, research, and generated reports may be tracked after review, sanitization, and license checks; do not confuse them with private personal records.
 - Do not bundle, copy, patch, download, or automate installation of catalog entries marked `bundled: false`; `Visit upstream` is not redistribution authorization.
 - Treat restrictive third-party licenses explicitly. Maintainers have accepted the MIT + Commons Clause sales restriction for bundled `skills/pre-mortem`; preserve its license, inventory metadata, and prominent notice.

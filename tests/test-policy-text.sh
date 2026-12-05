@@ -27,8 +27,7 @@ grep -q 'do not choose a workflow or create a chat questionnaire' "${repo_root}/
 grep -q 'Do not unset Agent or Codex detection variables' "${repo_root}/scripts/bootstrap.sh"
 # Do not freeze the old prompt order or require installation to activate a workflow.
 grep -q 'standard_installation_follows_active_workflow: false' "${repo_root}/bootstrap-manifest.yml"
-grep -q 'installation_default: prompt' "${repo_root}/bootstrap-manifest.yml"
-grep -q 'user_level_writes_allowed: false' "${repo_root}/integrations/understand-anything/integration.yml"
+grep -q 'installation_default: when_no_known_workflow_and_explicitly_selected' "${repo_root}/bootstrap-manifest.yml"
 grep -q 'visibility_must_be_explicit: true' "${repo_root}/bootstrap-manifest.yml"
 grep -q 'initial_validation: pending' "${repo_root}/bootstrap-manifest.yml"
 grep -q 'auto_merge_when_pending: false' "${repo_root}/bootstrap-manifest.yml"
@@ -36,18 +35,20 @@ grep -q 'bundled_implementations: false' "${repo_root}/bootstrap-manifest.yml"
 grep -q '"required_review_thread_resolution": true' "${repo_root}/github/rulesets/protect-main.json"
 grep -q '"squash"' "${repo_root}/github/rulesets/protect-main.json"
 grep -q '^schema_version: 5$' "${repo_root}/bootstrap-manifest.yml"
-grep -q '^  claude_auto_review:$' "${repo_root}/bootstrap-manifest.yml"
+grep -q '^  ai_reviewer:$' "${repo_root}/bootstrap-manifest.yml"
 grep -q 'eligible_workflow: github-workflow' "${repo_root}/bootstrap-manifest.yml"
-grep -q 'post_bootstrap_command: /install-github-app' "${repo_root}/bootstrap-manifest.yml"
-grep -q 'does not configure GitHub App, authentication, secrets, remotes, providers, or workflows' "${repo_root}/bootstrap-manifest.yml"
+grep -q 'choices: \[none, claude, codex\]' "${repo_root}/bootstrap-manifest.yml"
+grep -q 'action: instruction_only' "${repo_root}/bootstrap-manifest.yml"
 grep -q "does not authorize an Agent to run \`/install-github-app\`" "${repo_root}/AGENTS.md"
-grep -q 'does not authorize GitHub App installation, authentication, secret configuration, remote mutation, or running /install-github-app' "${repo_root}/templates/AGENTS.md"
+grep -q 'It is a reminder only: it does not authorize installing a GitHub App, enabling a service' "${repo_root}/templates/AGENTS.md"
 for readme in README.md README.zh-CN.md; do
   grep -q '/install-github-app' "${repo_root}/${readme}"
+  grep -q '@codex review' "${repo_root}/${readme}"
 done
 grep -Fq '[简体中文](README.zh-CN.md)' "${repo_root}/README.md"
 grep -Fq '[English](README.md)' "${repo_root}/README.zh-CN.md"
-grep -q 'Claude Auto Review guidance was selected' "${repo_root}/scripts/bootstrap.sh"
+grep -q 'AI reviewer: claude' "${repo_root}/scripts/bootstrap.sh"
+grep -q 'AI reviewer: codex' "${repo_root}/scripts/bootstrap.sh"
 
 # Local-first onboarding keeps installation, explicit adoption and execution separate.
 for guard in \
@@ -77,32 +78,28 @@ grep -Fq 'do not activate multiple workflows for a task' "${repo_root}/AGENTS.md
 grep -Fq "do not unset \`AI_AGENT\` or \`CODEX_*\` variables" "${repo_root}/AGENTS.md"
 grep -Fq "Do not add \`--all\`, \`-y\`, or \`-g\` unless explicitly requested" "${repo_root}/AGENTS.md"
 grep -Fq 'selector running in an Agent tool PTY' "${repo_root}/AGENTS.md"
-grep -Fq 'never use its upstream global installer' "${repo_root}/AGENTS.md"
 grep -Fq 'It never stages, commits, or pushes' "${repo_root}/AGENTS.md"
 grep -Fq 'Update never re-runs an installer and rejects installation or Git-mutation flags' "${repo_root}/AGENTS.md"
-grep -Fq 'Installation records do not authorize workflow execution' "${repo_root}/templates/AGENTS.md"
-grep -Fq 'Skipping does not disable unknown rules' "${repo_root}/templates/AGENTS.md"
+grep -Fq 'Installed files do not authorize workflow execution' "${repo_root}/templates/AGENTS.md"
+grep -Fq 'skipping does not disable their rules' "${repo_root}/policies/policy.md"
 grep -Fq 'Never run them in an Agent-owned PTY' "${repo_root}/templates/AGENTS.md"
-grep -Fq "Known values are \`none\`, \`github-workflow\`, \`superpowers\`, and \`bmad\`" "${repo_root}/policies/workflow-selection.md"
-grep -Fq 'Component inventory alone is not activation' "${repo_root}/policies/workflow-selection.md"
+grep -Fq "Known values are \`none\`, \`github-workflow\`, \`superpowers\`, and \`bmad\`" "${repo_root}/policies/policy.md"
+grep -Fq 'Component inventory alone is not activation' "${repo_root}/policies/policy.md"
 if rg -q -- '--resume|--status|--revisit|BOOTSTRAP_STATE_HOME' "${repo_root}/README.md" "${repo_root}/README.zh-CN.md" "${repo_root}/examples/onboarding.md" "${repo_root}/bootstrap-manifest.yml"; then
   echo 'obsolete onboarding state documentation remains' >&2
   exit 1
 fi
-grep -Fq 'brownfield' "${repo_root}/examples/onboarding.md"
-grep -Fq 'greenfield' "${repo_root}/examples/onboarding.md"
 grep -Fq "本仓库的 \`--profile self\` 只适用于 \`blue126/agent-project-bootstrap/main\`" "${repo_root}/examples/onboarding.md"
 grep -Fq '治理敏感改动由人工处理' "${repo_root}/CONTRIBUTING.md"
 grep -Fq '不应用于下游项目' "${repo_root}/CONTRIBUTING.md"
 
-# Every project receives the governance scaffold, but it stays inactive. Both
-# halves must remain stated, or a project silently gets governance files that
-# nobody was told about.
-grep -Fq 'inactive by default' "${repo_root}/templates/AGENTS.md"
+# Governance files appear only once governance is turned on, and stay inactive
+# until configured. Both halves must remain stated.
+grep -Fq 'appears only after governance is turned on' "${repo_root}/templates/AGENTS.md"
 grep -Fq '.agent/governance/sensitive-paths.txt' "${repo_root}/templates/AGENTS.md"
 grep -Fq 'must never be reported as verified' "${repo_root}/templates/AGENTS.md"
-grep -Fq '治理框架骨架' "${repo_root}/examples/onboarding.md"
-grep -Fq '治理框架 · 已写入，未激活' "${repo_root}/scripts/onboard.sh"
+grep -Fq '在开启治理后才写入' "${repo_root}/examples/onboarding.md"
+grep -Fq '治理框架 · 已开启，未激活' "${repo_root}/scripts/onboard.sh"
 grep -Fq 'ui_install_briefing' "${repo_root}/scripts/onboard.sh"
 grep -Fq 'ui_install_briefing' "${repo_root}/scripts/lib/onboarding-ui.sh"
 grep -Fq 'governance_reviewer' "${repo_root}/scripts/lib/onboarding-project.py"
@@ -114,7 +111,7 @@ import re
 import sys
 
 root = Path(sys.argv[1])
-policy = (root / "policies/git.md").read_text()
+policy = (root / "policies/policy.md").read_text()
 section = policy.split("## Task worktree lifecycle\n", 1)[1].split("\n## ", 1)[0]
 guards = {
     "authorization": ["without asking for permission each time", "merge still requires explicit user authorization"],
@@ -143,10 +140,10 @@ for file in ["templates/AGENTS.md", "CONTRIBUTING.md", "BACKLOG.md",
     links = re.findall(r"\[Task worktree lifecycle\]\(([^)]+)#task-worktree-lifecycle\)", text)
     assert links, f"Missing lifecycle reference: {file}"
     for link in links:
-        target = root / "policies/git.md" if file == "templates/AGENTS.md" else source.parent / link
+        target = root / "policies/policy.md" if file == "templates/AGENTS.md" else source.parent / link
         if file == "templates/AGENTS.md":
-            assert link == ".agent/policies/git.md"
-        assert target.resolve() == (root / "policies/git.md").resolve(), (file, link)
+            assert link == ".agent/policy.md"
+        assert target.resolve() == (root / "policies/policy.md").resolve(), (file, link)
 
 prompt = (root / "prompts/adopt-github-workflow.md").read_text()
 for phrase in ["delete branches or worktrees", "单独展示原文和精确替换差异", "未确认时保留旧规则",

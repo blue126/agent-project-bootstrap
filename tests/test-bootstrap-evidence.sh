@@ -94,12 +94,30 @@ print(json.dumps([data] if slurp else data))
 '''
 
 
+WORKFLOW = '''name: CI
+on:
+  push:
+    branches: [trunk]
+    paths: ['docs/**']  # push filters do not affect PR checks
+  pull_request:
+jobs:
+  tests:
+    name: project-tests
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.event_name == 'pull_request'
+        run: echo ok
+'''
+
+
 def fixture(directory):
     project = directory / 'project'
     project.mkdir()
     subprocess.run(['git', 'init', '-q', str(project)], check=True)
     (project / 'source.txt').write_text('source\n')
     (project / '.gitignore').write_text('.agent/runtime/\n')
+    (project / '.github/workflows').mkdir(parents=True)
+    (project / '.github/workflows/ci.yml').write_text(WORKFLOW)
     subprocess.run(['git', '-C', str(project), 'add', '.'], check=True)
     subprocess.run(['git', '-C', str(project), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
                     'commit', '-qm', 'fixture', '--no-verify'], check=True)
@@ -118,13 +136,13 @@ def fixture(directory):
                 'rules': [{'type': 'pull_request', 'parameters': {'required_review_thread_resolution': True,
                            'required_approving_review_count': 2, 'require_last_push_approval': True}},
                           {'type': 'deletion'}, {'type': 'non_fast_forward'}]}
-    state = {'metadata': {'full_name': repository, 'default_branch': 'trunk', 'allow_auto_merge': False},
+    state = {'metadata': {'full_name': repository, 'default_branch': 'trunk', 'allow_auto_merge': False, 'allow_update_branch': False},
              'pull': {'number': 7, 'state': 'open', 'head': {'sha': sha}, 'user': {'login': 'author'},
                       'base': {'ref': 'trunk', 'repo': {'full_name': repository}}},
              'checks': [{'id': 100, 'name': 'project-tests', 'head_sha': sha, 'app': {'id': 15368, 'slug': 'github-actions'},
                          'status': 'completed', 'conclusion': 'success',
                          'details_url': 'https://github.com/acme/project/actions/runs/90/job/80'}],
-             'run': {'id': 90, 'workflow_id': 10, 'head_sha': sha, 'status': 'completed', 'conclusion': 'success',
+             'run': {'id': 90, 'workflow_id': 10, 'path': '.github/workflows/ci.yml', 'head_sha': sha, 'status': 'completed', 'conclusion': 'success',
                      'event': 'pull_request', 'pull_requests': [{'number': 7, 'head': {'sha': sha}}]},
              'jobs': [{'id': 80, 'head_sha': sha, 'status': 'completed', 'conclusion': 'success',
                        'check_run_url': 'https://api.github.com/repos/acme/project/check-runs/100'}],
@@ -171,6 +189,40 @@ class EvidenceTests(unittest.TestCase):
         if self.log.exists():
             self.assertTrue(all(json.loads(line)['method'] == 'GET' for line in self.log.read_text().splitlines()))
         return data
+
+    def rewrite_workflow(self, text):
+        old = self.evidence['head_sha']
+        (self.project / '.github/workflows/ci.yml').write_text(text)
+        subprocess.run(['git', '-C', str(self.project), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(self.project), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '-q', '--amend', '--no-edit', '--no-verify'], check=True)
+        new = subprocess.check_output(['git', '-C', str(self.project), 'rev-parse', 'HEAD'], text=True).strip()
+        self.state = json.loads(json.dumps(self.state).replace(old, new))
+        self.evidence = json.loads(json.dumps(self.evidence).replace(old, new))
+
+    def test_required_checks_must_report_on_every_pr(self):
+        blocked = {
+            'paths': WORKFLOW.replace('  pull_request:\n', '  pull_request:\n    paths:\n      - src/**\n'),
+            'paths-ignore': WORKFLOW.replace('  pull_request:\n', '  pull_request:\n    paths-ignore: [docs/**]\n'),
+            'flow': WORKFLOW.replace('  pull_request:\n', '  pull_request: {paths: [src/**]}\n'),
+            'job-if': WORKFLOW.replace('    name: project-tests\n', '    name: project-tests\n    if: github.actor != \'bot\'\n'),
+            'unnamed-job-if': WORKFLOW.replace('  tests:\n    name: project-tests\n', '  project-tests:\n    if: false\n'),
+        }
+        for case, text in blocked.items():
+            with self.subTest(case=case):
+                self.rewrite_workflow(text)
+                reason = self.invoke(expected=1)['reason']
+                self.assertIn('job-level if' if 'if' in case else 'filters pull_request by paths', reason)
+        allowed = {
+            'other-job-if': WORKFLOW + '  deploy:\n    if: github.ref == \'refs/heads/trunk\'\n    runs-on: ubuntu-latest\n',
+            'list-trigger': WORKFLOW.replace('on:\n  push:\n    branches: [trunk]\n    paths: [\'docs/**\']  # push filters do not affect PR checks\n  pull_request:\n', 'on: [push, pull_request]\n'),
+        }
+        for case, text in allowed.items():
+            with self.subTest(case=case):
+                self.rewrite_workflow(text)
+                self.invoke()
+        self.state['run']['path'] = 'dynamic/github-code-scanning/codeql'
+        self.assertIn('Cannot inspect', self.invoke(expected=1)['reason'])
 
     def test_live_ci_returns_producer_bound_normalized_checks(self):
         result = self.invoke()['evidence']

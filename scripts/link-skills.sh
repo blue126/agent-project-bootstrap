@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-# Link this repository's Skills into the user-level directories of the agents
-# used with it. Project-level installation goes through bootstrap.sh; this is
-# the "available everywhere" path.
+# Maintainer tool: link a local clone's Skills into the user-level directories of the agents
+# used with it. The links are absolute and point into the clone, so they dangle
+# if it moves; release users install through install.sh or `npx skills add`.
 #
 # Agent skill directories (user level):
 #   Codex     ${CODEX_HOME:-~/.codex}/skills

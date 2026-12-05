@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: publish release assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - name: Check out the tag without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require the tagged commit to be on main with passing CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
+          if ! git merge-base --is-ancestor "${commit}" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} (${commit}) is not on main; refusing to publish"
+            exit 1
+          fi
+          # Same checks the self CI ruleset requires (github/rulesets/self-ci-gates.json).
+          required="$(jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' github/rulesets/self-ci-gates.json)"
+          runs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${commit}/check-runs" \
+            --jq '.check_runs[] | [.name, .conclusion] | @tsv')"
+          missing=0
+          while IFS= read -r name; do
+            if ! printf '%s\n' "${runs}" | grep -Fxq "${name}"$'\t'"success"; then
+              echo "::error::Required check '${name}' has not succeeded on ${commit}"
+              missing=1
+            fi
+          done <<< "${required}"
+          [[ "${missing}" -eq 0 ]]
+
+      - name: Build pinned launcher and archive
+        run: scripts/build-release.sh "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/dist"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            "${RUNNER_TEMP}/dist/install.sh" \
+            "${RUNNER_TEMP}/dist/agent-project-bootstrap-${GITHUB_REF_NAME}.tar.gz"

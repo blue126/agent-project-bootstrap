@@ -14,6 +14,8 @@ while [[ $# -gt 0 ]]; do
 done
 # shellcheck disable=SC1091
 source "${repo_root}/scripts/lib/agent-environment.sh"
+# shellcheck disable=SC1091
+source "${repo_root}/scripts/lib/toolkit-source.sh"
 if is_agent_environment; then
   echo 'An Agent process cannot host the interactive bootstrap selectors.' >&2
   echo '请由用户在普通终端运行；不要清除 Agent 检测变量或使用 Agent PTY。' >&2
@@ -172,7 +174,11 @@ if [[ "${install_workflow}" != none ]]; then
     mkdir -p "${target_dir}"
     case "${install_workflow}" in
       github-workflow)
-        run_installer npx skills@1.5.23 add "${repo_root}" --skill github-workflow --agent "${project_agents[@]}" || installation_failed=true ;;
+        if verify_toolkit_skills_ref; then
+          run_installer npx skills@1.5.23 add "$(toolkit_skills_source)" --skill github-workflow --agent "${project_agents[@]}" || installation_failed=true
+        else
+          ui_warning '工具包发布版本校验失败，未执行安装。'; installation_failed=true
+        fi ;;
       superpowers)
         pin="$(git ls-remote https://github.com/obra/superpowers.git 'refs/tags/v6.3.0' 'refs/tags/v6.3.0^{}')" || pin=''
         if ! printf '%s\n' "${pin}" | grep -q '^b36e0829c6d0140e93cfef2ca599b1b07d4a7797[[:space:]]'; then
@@ -247,18 +253,12 @@ fi
 ui_install_briefing
 if confirm '进入技能选择？'; then
   mkdir -p "${target_dir}"
-  run_installer npx skills@1.5.23 add "${repo_root}" --agent "${project_agents[@]}" || installation_failed=true
+  if verify_toolkit_skills_ref; then
+    run_installer npx skills@1.5.23 add "$(toolkit_skills_source)" --agent "${project_agents[@]}" || installation_failed=true
+  else
+    ui_warning '工具包发布版本校验失败，未执行安装。'; installation_failed=true
+  fi
 else ui_note '本次不添加普通技能。'; fi
-
-ui_section 'Understand Anything · 可选'
-ui_text '已有代码库可用它理解结构；空项目可以先跳过。固定版本 runtime 放在项目内，不安装全局插件。' \
-  '已有 runtime 可以补齐客户端入口；安装不代表已经分析代码，后续分析可能产生模型费用。'
-if confirm '安装或补齐 Understand Anything 项目入口？'; then
-  mkdir -p "${target_dir}"
-  args=(--target "${target_dir}")
-  for client in "${project_agents[@]}"; do args+=(--agent "${client}"); done
-  "${repo_root}/scripts/install-understand-anything.sh" "${args[@]}" || installation_failed=true
-else ui_note '本次不安装 Understand Anything，继续项目规范。'; fi
 
 save_project_selection() {
   local snapshot_token="$1"
@@ -266,6 +266,7 @@ save_project_selection() {
   [[ -z "${superpowers_verified_ref}" ]] || save_args+=(--verified-superpowers-ref "${superpowers_verified_ref}")
   project_info "${save_args[@]}" >/dev/null
 }
+record_token() { project_info clients | jq -r '.config_sha256 // "missing"'; }
 
 ui_heading '阶段 4/5 · 项目规范与本地 Git'
 ui_text "项目客户端：${project_agents[*]}" "采用的工作方式：${active}" \
@@ -273,19 +274,26 @@ ui_text "项目客户端：${project_agents[*]}" "采用的工作方式：${acti
   '不会暂存、提交、推送、创建远端或设置全局 Git 身份。'
 if confirm '建立或更新上述项目基础配置？'; then
   mkdir -p "${target_dir}"
-  if [[ -f "${target_dir}/.agent/bootstrap.yml" ]]; then
-    token="$(printf '%s' "${state}" | jq -r .config_sha256)"
-    save_project_selection "${token}" || exit 1
-    BOOTSTRAP_COORDINATED=1 "${repo_root}/scripts/bootstrap.sh" --target "${target_dir}" --update || exit 1
+  # Refresh or create the policy files first, then save the selection. The
+  # selection is written to .agent/bootstrap.yml only when it holds something
+  # the files cannot show, such as an adopted workflow. If another session
+  # changed the record since this wizard read it, stop before changing files.
+  if [[ "$(record_token)" != "$(printf '%s' "${state}" | jq -r '.config_sha256 // "missing"')" ]]; then
+    ui_warning '项目配置在本次运行期间被修改；未写入任何内容，请重新运行。'
+    exit 1
+  fi
+  if [[ "$(printf '%s' "${state}" | jq -r '.configured')" == true ]]; then
+    update_args=(--target "${target_dir}" --update)
+    for client in "${project_agents[@]}"; do update_args+=(--agent "${client}"); done
+    BOOTSTRAP_COORDINATED=1 "${repo_root}/scripts/bootstrap.sh" "${update_args[@]}" || exit 1
   else
-    args=(--target "${target_dir}" --workflow "${active}" --skip-skills --skip-understand-anything --skip-superpowers --adopt-existing)
-    [[ "${active}" != github-workflow ]] || args+=(--skip-claude-auto-review)
+    args=(--target "${target_dir}" --workflow "${active}" --skip-skills --skip-superpowers --adopt-existing)
+    # The reviewer is chosen in the optional GitHub step, where it can be checked.
+    [[ "${active}" != github-workflow ]] || args+=(--ai-reviewer none)
     for client in "${project_agents[@]}"; do args+=(--agent "${client}"); done
     BOOTSTRAP_COORDINATED=1 "${repo_root}/scripts/bootstrap.sh" "${args[@]}" || exit 1
-    latest="$(project_info clients)" || exit 1
-    token="$(printf '%s' "${latest}" | jq -r .config_sha256)"
-    save_project_selection "${token}" || exit 1
   fi
+  save_project_selection "$(record_token)" || exit 1
   review_git_assets
   if ! git -C "${target_dir}" rev-parse --git-dir >/dev/null 2>&1; then
     if confirm '初始化本地 Git？（不创建提交或远端）'; then
@@ -318,14 +326,14 @@ else ui_text '版本状态：已有提交；本次改动未自动暂存或提交
 ui_text "忽略规则与政策引用：${git_assets_status}" '客户端加载：待所选客户端的新会话确认；文件存在不等于已加载。' \
   '首次提交检查：未执行；提交前须检查资产范围、敏感信息、大文件与符号链接。'
 
-# Every basic flow writes the governance scaffold. Report it as present but
-# inactive instead of implying that a gate exists.
-if [[ -f "${target_dir}/.agent/bootstrap.yml" ]]; then
+# Governance files exist only after it is turned on. Report them as present
+# but inactive instead of implying that a gate exists.
+if [[ -f "${target_dir}/.agent/governance/sensitive-paths.txt" && -f "${target_dir}/.agent/bootstrap.yml" ]]; then
   reviewer="$(printf '%s' "${persisted}" | jq -r '.governance_reviewer // ""')"
   validation="$(printf '%s' "${persisted}" | jq -r '.governance_validation // ""')"
   auto_merge="$(printf '%s' "${persisted}" | jq -r '.governance_auto_merge // ""')"
   governance_summary="reviewer ${reviewer:-none} · validation ${validation:-none} · auto_merge ${auto_merge:-none}"
-  ui_section '治理框架 · 已写入，未激活'
+  ui_section '治理框架 · 已开启，未激活'
   ui_text '.agent/governance/sensitive-paths.txt — 敏感路径策略，供未来门禁使用；当前不拦截任何改动。' \
     ".agent/bootstrap.yml → governance：${governance_summary}" \
     '激活路径：真实 CI 在提交上跑通 → 配置 validation adapter → 重跑本命令设置 required checks。'
@@ -343,7 +351,7 @@ case "${active}" in
 esac
 ui_note '未接入 GitHub、没有业务测试或 CI，不影响基础配置阶段正常结束。'
 if confirm '继续可选 GitHub 协作配置？'; then
-  if [[ ! -f "${target_dir}/.agent/bootstrap.yml" ]]; then
+  if [[ "$(project_info clients | jq -r '.configured')" != true ]]; then
     ui_warning '请先完成项目基础配置，再接入协作能力。'
     exit 0
   fi

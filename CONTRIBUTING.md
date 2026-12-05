@@ -6,7 +6,7 @@
 
 - 先阅读 `AGENTS.md`；它是跨 Agent 的项目规则。
 - 从远端默认分支创建独立 branch/worktree，不直接修改默认分支。
-- Agent 不得未经用户授权 merge，不得 force push 或清理用户改动。任务开始时检查遗留 worktree，PR 合并后按 [Task worktree lifecycle](policies/git.md#task-worktree-lifecycle) 验证并清理 Agent 自建任务 worktree 和本地分支；全部条件满足后无需逐次询问。
+- Agent 不得未经用户授权 merge，不得 force push 或清理用户改动。任务开始时检查遗留 worktree，PR 合并后按 [Task worktree lifecycle](policies/policy.md#task-worktree-lifecycle) 验证并清理 Agent 自建任务 worktree 和本地分支；全部条件满足后无需逐次询问。
 - 保持 public core 技术栈无关；项目专属 validation 放在 consumer adapter。
 - 新第三方内容必须记录 source、immutable ref、license、copyright 和本地修改。
 - 不提交 secret、个人资料、内部 URL、consumer 配置、对话转录或持久 memory。
@@ -44,7 +44,7 @@ for test_file in tests/test-*.sh; do bash "${test_file}"; done
 
 ### Onboarding 与证据
 
-修改 onboarding 时同步检查 `AGENTS.md`、`templates/AGENTS.md`、`policies/workflow-selection.md`、`bootstrap-manifest.yml` 与 [onboarding 指南](examples/onboarding.md)。默认在用户项目根目录运行工具 checkout 中的 `bootstrap.sh`（不传 `--target`，目标为当前目录），进入本地优先的无状态向导：客户端确认 → 工作方式 → Skills → 项目规范/本地 Git → 本地总结，之后才 opt-in GitHub。不能持久化“跳过/做到第几题”；`project_agents` 是明确的项目偏好，不是权限或安装证明。重点验证每次确认客户端、精确传递原生 argv/TTY、已有 Skills 不取消添加入口、检测不激活、无 GitHub 调用的本地闭环、create/connect 不提交，以及 update 保留 metadata 且不重跑安装。新选择器用 mock PTY 测试方向键/空格/取消/终端恢复；真实 Skills 界面与新客户端会话加载仍需用户终端 UAT，不能从模拟器通过推断。
+修改 onboarding 时同步检查 `AGENTS.md`、`templates/AGENTS.md`、`policies/policy.md`、`bootstrap-manifest.yml` 与 [onboarding 指南](examples/onboarding.md)。默认在用户项目根目录通过 `install.sh` 启动器运行 `bootstrap.sh`（不传 `--target`，目标为当前目录），进入本地优先的无状态向导：客户端确认 → 工作方式 → Skills → 项目规范/本地 Git → 本地总结，之后才 opt-in GitHub。不能持久化“跳过/做到第几题”；`project_agents` 是明确的项目偏好，不是权限或安装证明。重点验证每次确认客户端、精确传递原生 argv/TTY、已有 Skills 不取消添加入口、检测不激活、无 GitHub 调用的本地闭环、create/connect 不提交，以及 update 保留 metadata 且不重跑安装。新选择器用 mock PTY 测试方向键/空格/取消/终端恢复；真实 Skills 界面与新客户端会话加载仍需用户终端 UAT，不能从模拟器通过推断。
 
 ```bash
 bash tests/test-policy-text.sh
@@ -60,7 +60,7 @@ bash tests/test-policy-text.sh
 
 ### 下游 Git 资产与忽略规则
 
-Git 政策通过 `policies/git.md` 分发，由下游 Agent 入口引用。修改政策、模板或忽略规则时，必须验证共享配置/Skills/锁文件/BMad 正式产物没有被误伤，本地状态有明确排除，既有规则和暂存区未被隐式改写。`--update`（含 `--force`）不迁移旧 Skills 忽略边界；迁移只通过另行确认的精确差异完成。
+项目政策通过 `policies/policy.md` 分发为 `.agent/policy.md`，由下游 Agent 入口引用。修改它或 `templates/` 下的受管文件后运行 `scripts/record-managed-hashes.sh` 并提交 `releases/managed-file-hashes.txt`，否则 `--update` 会把旧版本当作用户改动。修改政策、模板或忽略规则时，必须验证共享配置/Skills/锁文件/BMad 正式产物没有被误伤，本地状态有明确排除，既有规则和暂存区未被隐式改写。`--update`（含 `--force`）不迁移旧 Skills 忽略边界；迁移只通过另行确认的精确差异完成。
 
 ```bash
 bash tests/test-git-ignore.sh
@@ -97,6 +97,20 @@ bash tests/test-git-ignore.sh
 ```
 
 profile 拒绝不明 bypass、模糊范围或冲突的检查生产者；应先人工核对，不用关闭检查、管理员绕过或 `--enforcement disabled` 来解决。
+
+### 发布 bootstrap 启动器
+
+用户不再 clone 本仓库，而是运行发布资产里的 `install.sh`。仓库中的 `install.sh` 是带占位符的未发布副本，直接运行会拒绝下载。发布步骤：
+
+1. 在 main 上完成合并并通过 CI 后，打 `vMAJOR.MINOR.PATCH` 标签并推送（需要单独授权）。发布工作流会拒绝不在 main 上、或 `self-ci-gates.json` 要求的检查未成功的提交。
+2. `.github/workflows/release.yml` 运行 `scripts/build-release.sh <tag> <dir>`：用 `git archive` 生成 `agent-project-bootstrap-<tag>.tar.gz`，把标签、提交 SHA 和压缩包 SHA-256 写入 `install.sh`，然后创建 GitHub Release 并上传两个资产。
+3. 用户命令 `curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash` 自动指向最新 Release；压缩包校验失败时启动器拒绝运行。Curated Skills 按发布提交的完整 SHA 安装，`skills-lock.json` 记录该 SHA，rehydrate 按它恢复。
+
+本地验证启动器时不要发布，使用测试覆盖：
+
+```bash
+bash tests/test-install.sh
+```
 
 ### 准备发布分发物
 

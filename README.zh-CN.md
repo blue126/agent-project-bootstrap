@@ -35,17 +35,7 @@
 
 请由你本人在 Terminal.app、iTerm 等终端运行。不要让 Agent 用工具 PTY 代跑真实安装器，也不要清除 `AI_AGENT`、`CLAUDECODE`、`CODEX_*` 等检测变量来绕过限制。
 
-### 1. 获取 bootstrap 工具
-
-以下示例把**工具仓库**放在你的主目录下；这一步只是下载工具，还没有初始化你的项目：
-
-```bash
-git clone https://github.com/blue126/agent-project-bootstrap.git "$HOME/agent-project-bootstrap"
-```
-
-如果这个目录已经存在，先确认它是不是你原有的工具 checkout；可以直接复用，不要覆盖或删除。若工具放在其他位置，后面把启动脚本的路径换成它的实际位置即可。
-
-### 2. 进入你自己的项目目录
+### 1. 进入你自己的项目目录
 
 **新项目**可以先建一个空目录。`my-agent-project` 是示例项目名，可以换成你想用的名称；如果目录已存在，按已有项目处理，不要清空它：
 
@@ -57,25 +47,23 @@ mkdir "$HOME/my-agent-project"
 cd "$HOME/my-agent-project"
 ```
 
-**已有项目**不需要新建目录，只需进入它的项目根目录；把下面的路径替换成你的真实项目路径：
+**已有项目**不需要新建目录，只需进入它的项目根目录；把下面的路径替换成你的真实项目路径。已有 Git 项目应进入 Git 根目录，不是其中的子目录：
 
 ```bash
 cd "/path/to/your/project"
 ```
 
-> **工具目录和项目目录不是一回事。** 不要因为刚下载了工具，就在 `agent-project-bootstrap` 仓库里启动初始化。先进入真正要开发的项目；已有 Git 项目应进入 Git 根目录，不是其中的子目录。
-
-### 3. 在当前项目启动向导
+### 2. 在当前项目启动向导
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash
 ```
 
-**无需传目录参数：默认目标就是当前工作目录。** 开场会显示目标项目的实际路径，先核对它，再选择开始。这里只运行位于工具仓库里的脚本，不会把当前目录切换回工具仓库。
+**不需要 clone 或保留工具仓库。** 启动器会把固定版本的发布包下载到临时目录，校验 SHA-256，针对当前目录运行向导，退出时删除临时目录。除上面的前置条件外还需要 `curl` 和 `tar`。要固定某个版本，把 `latest/download` 换成 `download/vX.Y.Z`。想先看脚本内容？下载后审阅，再运行 `bash install.sh`。
 
-向导需要真人交互终端；客户端多选使用方向键、空格和 Enter，`q` 可取消。原生 Skills 安装器保留搜索、多选、安装作用域和复制/链接选择，推荐项目级 `Project`。不使用 `--all`、`-y` 或 `-g` 替你省略这些决定。
+**无需传目录参数：默认目标就是当前工作目录。** 开场会显示目标项目的实际路径，先核对它，再选择开始。其他参数放在 `bash -s --` 之后，见下文示例。
 
-### 4. 完成后开始工作
+### 3. 完成后开始工作
 
 向导会显示客户端、工作方式、实际 Skill 入口、项目规则与 Git 状态，以及第一个任务的起步指引。
 
@@ -89,7 +77,7 @@ cd "/path/to/your/project"
 |---|---|---|
 | 1. Agent 客户端 | Claude Code、Codex、OpenCode 或 Universal，可多选 | 明确的项目安装目标；已有记录只预选，不替你确认 |
 | 2. 工作方式 | 保留现有方法，或明确采用 github-workflow、Superpowers、BMAD | 一套选定的方法；检测或安装不自动执行任务 |
-| 3. Skills 与可选能力 | 安装工作流所需内容、添加普通 Skills、可选 Understand Anything | 客户端可发现的项目入口；已有 Skill 也能继续添加 |
+| 3. Skills | 安装工作流所需内容、添加普通 Skills | 客户端可发现的项目入口；已有 Skill 也能继续添加 |
 | 4. 项目规范与本地 Git | 确认必要配置、忽略规则差异，以及是否初始化本地 Git | 共享 Agent 规范、Git 资产政策、一份未激活的治理框架骨架，以及本地仓库；不提交、不推送 |
 | 5. 本地总结 | 核对就绪和待处理项，决定是否继续 GitHub | 首个任务指引；无需先配置 CI 才能结束基础流程 |
 
@@ -97,9 +85,8 @@ cd "/path/to/your/project"
 
 - **客户端选择每次都出现**。后续 Skills 调用复用你选择的 `--agent`，原生 scope/method/确认仍可能按每次安装分别出现。当前 `skills@1.5.23 add` 没有 `--project` 参数；不能靠 `-y/--all` 强行隐藏提问。选择 Global 不代表项目入口就绪。
 - **工作流只采用一种**。`github-workflow` 适合 Git 分支/审阅与之后的 GitHub 协作；Superpowers 适合功能设计、实现和验证；BMAD 适合需求、架构和系统性迭代。保留现有方法不会停用未知规则，也不要求你为未知框架分类。
-- **Understand Anything 可跳过**。已有代码库（brownfield）通常更能受益，空项目（greenfield）可以等有代码后再用。它安装固定版本 runtime 和项目链接，不装全局插件、不自动分析；后续分析可能产生模型费用。
 - **先本地、后协作**。本地总结后才询问 GitHub；拒绝后没有 CI/Review/Ruleset 问卷。即使已有 GitHub origin，此前也不调用 `gh` 访问它。
-- **治理框架骨架已写入但未激活**。基础流程会写入 `.agent/governance/sensitive-paths.txt` 和 `.agent/bootstrap.yml` 的 `governance` 段。在项目有真实 CI 并配置 validation adapter 之前，它们不拦截任何路径、也不要求任何审查。项目 `AGENTS.md` 的「Governance scaffold」一节记录了这些文件的位置与激活路径。
+- **占用很小**。基础流程只写 `AGENTS.md`、`.agent/policy.md`，选了 Claude Code 时再加 `CLAUDE.md`。`.agent/bootstrap.yml` 只在需要记录时出现：采用了工作流、选了 AI 审查、核实过 Superpowers 安装，或开启了治理。治理文件（`.agent/governance/sensitive-paths.txt` 与 `governance` 段）在开启治理后才写入；即使开启，在项目有真实 CI 并配置 validation adapter 之前也不拦截任何改动。
 
 客户端路径与兼容范围：
 
@@ -116,11 +103,11 @@ cd "/path/to/your/project"
 
 下面的配方把一个目标对应到向导中的决策和覆盖它的命令章节。请在普通终端运行命令，不要用 Agent 拥有的 PTY。
 
-- **用 Claude Code + GitHub workflow 启动全新项目。** 按[快速开始](#快速开始初始化项目)：克隆工具，`cd` 进入空项目目录，运行 `"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"`，选择 `claude-code` 和 `github-workflow`。总结会报告已安装的 Skill 入口、规范与 Git 状态；在新的 Claude Code 会话中打开项目，先让 Agent 确认它读取到的内容，再授权开发。
+- **用 Claude Code + GitHub workflow 启动全新项目。** 按[快速开始](#快速开始初始化项目)：`cd` 进入空项目目录，运行 `curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash`，选择 `claude-code` 和 `github-workflow`。总结会报告已安装的 Skill 入口、规范与 Git 状态；在新的 Claude Code 会话中打开项目，先让 Agent 确认它读取到的内容，再授权开发。
 - **在已有项目上 bootstrap 而不打扰暂存工作。** `cd` 进入项目的 Git 根目录（不是子目录），运行同一条 bootstrap 命令。已有的 `origin`、分支、index 以及 `AGENTS.md` / `.gitignore` 内容都保留；已暂存文件保持暂存。
 - **给已配置好的项目添加一个 Skill。** 使用[只安装 Skills 入口](#只想安装-skills)：在项目根目录运行 `npx skills add https://github.com/blue126/agent-project-bootstrap`。它不会重跑项目规范或 Git 设置。
-- **工具更新后刷新受管文件。** 在项目目录运行 `"$HOME/agent-project-bootstrap/scripts/bootstrap.sh" --update`（见[更新与恢复](#更新与恢复)）。你修改过的文件会保留并列出；不提交任何内容。
-- **在新机器上复用一个项目。** clone 项目、获取工具，再运行 `"$HOME/agent-project-bootstrap/scripts/rehydrate.sh"` 重建可恢复的 runtime 与客户端入口；需要人工终端完成的 Skills / BMAD 步骤会打印出来，不会被静默完成。
+- **工具更新后刷新受管文件。** 在项目目录运行 `curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --update`（见[更新与恢复](#更新与恢复)）。你修改过的文件会保留并列出；不提交任何内容。
+- **在新机器上复用一个项目。** clone 项目并进入目录，再运行 `curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script rehydrate` 重建可恢复的 runtime 与客户端入口；需要人工终端完成的 Skills / BMAD 步骤会打印出来，不会被静默完成。
 
 每个配方都结束在一个本地、可审阅的状态。GitHub、CI 和保护是独立的、可选的续程步骤。
 
@@ -139,24 +126,24 @@ npx skills add https://github.com/blue126/agent-project-bootstrap
 <details>
 <summary>维护者：从本地 checkout 安装、列出或链接 Skills</summary>
 
-以下假设工具已按快速开始下载到主目录。安装仍从目标项目运行：
+以下用于从本地 clone 开发本工具；把 `/path/to/agent-project-bootstrap` 换成它的路径。安装仍从目标项目运行：
 
 ```bash
-npx skills@1.5.23 add "$HOME/agent-project-bootstrap"
+npx skills@1.5.23 add /path/to/agent-project-bootstrap
 ```
 
 ```bash
-npx skills@1.5.23 add "$HOME/agent-project-bootstrap" --list
+npx skills@1.5.23 add /path/to/agent-project-bootstrap --list
 ```
 
-只有明确要创建用户级链接时才使用下面的工具；它不是默认项目 bootstrap 路径：
+只有明确要创建用户级链接时才使用下面的工具；链接指向该 clone，需保留它。它不是默认项目 bootstrap 路径：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/link-skills.sh"
+"/path/to/agent-project-bootstrap/scripts/link-skills.sh"
 ```
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/link-skills.sh" --agent claude
+"/path/to/agent-project-bootstrap/scripts/link-skills.sh" --agent claude
 ```
 
 </details>
@@ -168,44 +155,44 @@ npx skills@1.5.23 add "$HOME/agent-project-bootstrap" --list
 仍然先进入目标项目目录。只刷新没有被你修改过的受管文件：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh" --update
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --update
 ```
 
-Bootstrap 在目标 `.agent/bootstrap.yml` 记录受管文件哈希。你修改过的文件会保留并列出；客户端偏好、现有选择与未知 metadata 也保留。`--update` 不重跑安装器，不开始向导，不授权 Git 或远端操作。需要覆盖自己的修改时，先看 diff，再由用户明确决定是否使用 `--force`；它也不会悄悄打开旧 Skills 的忽略边界。
+`--update` 只在受管文件与本工具发布过的某个版本一致时才替换（版本列表见 `releases/managed-file-hashes.txt`）；你修改过的文件会保留并列出，已记录的选择与未知 metadata 也保留。它还会列出旧版本写入、你没改过的文件（如 `.agent/policies/*.md`），在终端确认后才删除。`--update` 不重跑安装器，不开始向导，不授权 Git 或远端操作。需要覆盖自己的修改时，先看 diff，再由用户明确决定是否使用 `--force`；它也不会悄悄打开旧 Skills 的忽略边界。
 
 ### 新机器上恢复本地产物
 
 项目自有/定制 Skills 应经审阅提交；第三方内容可以按许可选择提交，或通过固定版本、可验证的流程复现。不是所有已安装 Skills 都属于应忽略的临时产物。
 
-获取工具、clone 你的项目并进入项目目录后：
+clone 你的项目并进入项目目录后：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/rehydrate.sh"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script rehydrate
 ```
 
-工具按记录重建可恢复的 Understand Anything runtime/客户端入口，打印需要你在普通终端执行的 Skills/Superpowers 命令，并如实列出 BMAD 等人工待办。安装事实、版本来源和新会话加载不能仅凭一条安装记录推断。
+工具读取 `skills-lock.json` 和可能存在的 `.agent/bootstrap.yml`，按记录的版本打印需要你在普通终端执行的 Skills/Superpowers 命令，并如实列出 BMAD 等人工待办；它自己不运行任何安装器。安装事实、版本来源和新会话加载不能仅凭一条安装记录推断。
 
 ## 下游项目的版本控制规范
 
-`policies/git.md` 会分发为下游 `.agent/policies/git.md`，由项目 `AGENTS.md` 要求 Agent 在初始化、暂存、提交、修改忽略规则或清理前读取；无需另装一个 Skill。
+`policies/policy.md` 会分发为下游 `.agent/policy.md`（包含核心规则、工作流选择与 Git 政策），由项目 `AGENTS.md` 要求 Agent 在初始化、暂存、提交、修改忽略规则或清理前读取；无需另装一个 Skill。
 
 - **项目能力进 Git**：共享配置、Skills、agents、commands、hooks、工作流、依赖锁文件，以及正式需求/设计/研究/脱敏验证记录。提交前检查敏感信息、可移植性和许可；共享自动化按代码审查。
 - **个人状态留本机**：凭据、个人覆盖、会话、缓存和嵌套 worktree。runtime 使用局部忽略规则，已确认可重建的链接按精确路径提出排除建议。
 - **已有规则保留**：缺少根 `.gitignore` 时生成最小规则；已有文件只追加经确认的内容。过宽规则遮蔽资产时报告，不自动删除规则或取消跟踪；`.gitignore` 不是敏感信息扫描器。
 - **旧 Skills 边界另行迁移**：`--update`（包括 `--force`）保留已有不同内容的 Skills 忽略文件。向导单独显示旧整目录忽略的迁移及受影响候选，再确认应用；自定义内容不自动迁移。
-- **验收分开**：政策安装、规则应用、客户端加载、首次提交验证和远端发布是不同状态。完整政策见 [Git 政策](policies/git.md)。
+- **验收分开**：政策安装、规则应用、客户端加载、首次提交验证和远端发布是不同状态。完整政策见 [项目政策](policies/policy.md)。
 
 <details>
 <summary>高级：单独预览或应用忽略规则</summary>
 
 ```bash
-python3 "$HOME/agent-project-bootstrap/scripts/configure-git-ignore.py" --project "$PWD"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script configure-git-ignore --project "$PWD"
 ```
 
 确认精确 diff 后，用输出的 snapshot token 替换 `TOKEN` 才能应用。过期快照会拒绝写入：
 
 ```bash
-python3 "$HOME/agent-project-bootstrap/scripts/configure-git-ignore.py" --project "$PWD" --apply --expect TOKEN
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script configure-git-ignore --project "$PWD" --apply --expect TOKEN
 ```
 
 旧 Skills 迁移须在预览和应用两步都显式加 `--migrate-skills`。这个专用 helper 的 `--project` 不同于主向导可省略的 `--target`。
@@ -220,18 +207,18 @@ python3 "$HOME/agent-project-bootstrap/scripts/configure-git-ignore.py" --projec
 
 workflow 文件只是配置，不是通过证明。只有项目当前提交的 GitHub Actions 真实成功后，才会继续配置 required checks 和合并保护；bootstrap 绝不会把占位内容变成 merge gate。
 
-Claude Auto Review 需要用户在项目的 Claude Code 会话运行官方 `/install-github-app`。选择引导不授权 Agent 安装 App、设置认证/secret、启用自动合并或批准代码。项目已有真实 workflow、提交和 GitHub 仓库后，输入明确的 PR 编号可验证当前版本的 bot 反馈。这个结果只证明自动审查反馈可用，不代表合并批准，也不证明反馈来自特定 Claude App；治理敏感改动仍由人工处理。
+可以选择用 Claude 或 ChatGPT（Codex）审查 PR。Claude 需要你在项目的 Claude Code 会话运行官方 `/install-github-app`；Codex 需要在 ChatGPT 的 Codex 设置里为该仓库开启代码审查（在 PR 评论 `@codex review` 可手动请求）。向导只记录选择并给出步骤，不授权 Agent 安装 App、开启服务、设置认证/secret、启用自动合并或批准代码。项目已有真实 workflow、提交和 GitHub 仓库后，输入明确的 PR 编号可验证当前版本的 bot 反馈。这个结果只证明自动审查反馈可用，不代表合并批准，也不证明反馈来自哪一个审查服务；治理敏感改动仍由人工处理。
 
 ### 创建 GitHub repository
 
 默认向导只创建或连接，不发布代码。需要单独调用底层工具时，明确项目与仓库：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/create-github.sh" --source "$PWD" --repo owner/repository --visibility private --create-only
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script create-github --source "$PWD" --repo owner/repository --visibility private --create-only
 ```
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/create-github.sh" --source "$PWD" --repo owner/existing-repository --attach-only
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script create-github --source "$PWD" --repo owner/existing-repository --attach-only
 ```
 
 两种模式都不暂存、不提交、不推送，不替换冲突的 `origin`。仓库名、创建可见性和实际操作要明确确认；之后发布代码仍需独立授权。
@@ -241,10 +228,10 @@ Claude Auto Review 需要用户在项目的 Claude Code 会话运行官方 `/ins
 在项目远端与分支已存在，且已授权这一远端变更时：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/configure-github.sh" --repo owner/repository
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script configure-github --repo owner/repository
 ```
 
-幂等配置 Protect main 基础 Ruleset，要求 PR、解决审查线程并采用 squash，不要求正数审批票。项目 CI gates 基于下游自己的实际 evidence；本仓库的 self profile 不是下游默认设置。初始 governance 为 `validation: pending`、`auto_merge: disabled`，不会默认开启自动合并。
+幂等配置 Protect main 基础 Ruleset，要求 PR、解决审查线程并采用 squash，不要求正数审批票。项目 CI gates 基于下游自己的实际 evidence：必需检查必须在每个 PR 上都报告结果，`pull_request` 带 paths 过滤的 workflow、或会被 job 级 `if` 跳过的 job 都会被拒绝。这些 strict 门槛验证通过后，会打开仓库的 "Update branch" 按钮（`allow_update_branch`）。替换已有 Ruleset 前，会把可还原的 JSON 备份到 `.agent/runtime/github-backups/`。本仓库的 self profile 不是下游默认设置。初始 governance 为 `validation: pending`、`auto_merge: disabled`，不会默认开启自动合并。
 
 <details>
 <summary>高级：显式参数、其他目标目录与旧发布入口</summary>
@@ -252,25 +239,25 @@ Claude Auto Review 需要用户在项目的 Claude Code 会话运行官方 `/ins
 **只有操作当前目录之外的项目，才需要主入口的 `--target`：**
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh" --target "/path/to/another/project"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --target "/path/to/another/project"
 ```
 
 只有用户已经明确给出全部选择时，才使用有界参数入口；Agent 不应为绕过交互而索要配置字符串：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh" --workflow github-workflow --skip-skills --skip-understand-anything --skip-claude-auto-review
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --workflow github-workflow --skip-skills --ai-reviewer none
 ```
 
 `--install-skills` / `--install-superpowers` 要求真实交互终端，Superpowers 安装前验证固定 tag 对应 known-good commit。明确配置项目 adapter 时，使用项目自己的验证入口；公共 runtime 不捆绑技术栈适配器，也不接受口头结果替代 evidence：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/configure-validation.sh" --project "$PWD" --manifest .agent/validation/adapter.json --mode shadow
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --script configure-validation --project "$PWD" --manifest .agent/validation/adapter.json --mode shadow
 ```
 
 **旧发布模式会创建提交并上传代码，不是基础向导。** 仅在用户明确授权这些行为、审阅文件范围并完成发布前检查后才使用：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh" --workflow github-workflow --skip-skills --skip-understand-anything --skip-claude-auto-review --create-github --github-repo owner/repository --github-visibility private
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash -s -- --workflow github-workflow --skip-skills --ai-reviewer none --create-github --github-repo owner/repository --github-visibility private
 ```
 
 它仅自动暂存 bootstrap 骨架（含已审阅的根 `.gitignore`），拒绝未审阅的其他改动或已有暂存内容。发布前用临时 index 检查候选树，拒绝不安全链接/嵌套仓库、超过 10 MiB 的当前文件以及无效 JSON/YAML/TOML/Shell 语法；YAML 需 PyYAML，TOML 需 Python 3.11+。本地 Gitleaks 8.19+ 必须扫描候选内容及已有 main 历史；缺扫描器、浅历史、扫描失败均停止，不自动安装依赖。
@@ -282,8 +269,8 @@ Claude Auto Review 需要用户在项目的 Claude Code 会话运行官方 `/ins
 ## 项目结构与维护
 
 - `AGENTS.md` 是共享政策入口；选择 Claude 时用 `CLAUDE.md` 引用它。
-- `.agent/policies/` 放下游项目规范，`.agent/governance/` 放治理框架骨架的敏感路径策略；两者都由基础流程安装，本身不强制任何东西。`.agent/bootstrap.yml` 记录明确偏好、治理状态、受管文件哈希与可验证的安装信息，不存向导进度或授权。
-- Understand Anything 使用固定 `v2.9.0` / immutable ref 的项目 runtime 和兼容补丁；Superpowers 使用受管的 `v6.3.0` / immutable ref；BMAD 安装和工作流执行分开。
+- `.agent/policy.md` 是下游项目规范。`.agent/bootstrap.yml` 存在时记录明确选择（工作流、AI 审查）、可验证的安装信息和治理状态，不存向导进度、文件哈希或授权。`.agent/governance/` 只在开启治理后出现，本身不强制任何东西。
+- Superpowers 使用受管的 `v6.3.0` / immutable ref；BMAD 安装和工作流执行分开。
 - 其他第三方来源、许可和定制见 `third-party-sources.yml`；受管集成见 `integrations/`。`human-3-development-assessor` 无上游许可证，只提供 `Visit upstream`，不捆绑、复制、patch、自动下载或一键安装。
 
 ## 贡献指南

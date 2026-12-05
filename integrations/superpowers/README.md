@@ -9,7 +9,7 @@ The known-good release is pinned in `integration.yml`. A new upstream release do
 3. Validate installation and representative workflow behavior on supported agents.
 4. Update both `tag` and the immutable commit `ref` in `integration.yml` in a reviewed pull request.
 
-Activation is explicit and project-local. Selecting Superpowers records that workflow in `.agent/bootstrap.yml`, but does not authorize installation. Before installing, ask the user to confirm Superpowers, the installation scope, and the target agent; then use the upstream instructions and pinned ref. Never bulk-install it merely because bootstrap was requested.
+Activation is explicit and project-local. Selecting Superpowers records that workflow in `.agent/bootstrap.yml` (the file exists only when it records something), but does not authorize installation. Before installing, ask the user to confirm Superpowers, the installation scope, and the target agent; then use the upstream instructions and pinned ref. Never bulk-install it merely because bootstrap was requested.
 
 Superpowers and repository Skills may both be installed when the user explicitly chooses both. Installation does not change the workflow-selection rule: only one of `github-workflow` and `superpowers` may be active for a task.
 

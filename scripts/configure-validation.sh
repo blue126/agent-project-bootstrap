@@ -35,7 +35,6 @@ case "${mode}" in shadow|enforced) ;; *) echo "--mode must be shadow or enforced
 
 config="${project_dir}/.agent/bootstrap.yml"
 manifest_file="${project_dir}/${manifest_relative}"
-[[ -f "${config}" ]] || { echo "Project has no bootstrap configuration" >&2; exit 1; }
 [[ -f "${manifest_file}" ]] || { echo "Adapter manifest does not exist" >&2; exit 1; }
 
 jq -e '
@@ -54,6 +53,8 @@ else
   manifest_sha="$(shasum -a 256 "${manifest_file}" | cut -d' ' -f1)"
 fi
 
+# Governance files are created on first use; existing values are kept.
+python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/bootstrap-record.py" --project "${project_dir}" ensure-governance >/dev/null || exit 1
 for required_line in \
   '  validation:' \
   '  validation_mode:' \

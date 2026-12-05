@@ -150,7 +150,7 @@
 默认允许修改：
 
 - 根目录 `AGENTS.md`
-- 经下述独立确认的 `.agent/policies/git.md` 生命周期政策及规则生成源
+- 经下述独立确认的 `.agent/policy.md` 生命周期政策及规则生成源
 - 已存在的根目录 `CLAUDE.md`
 - 必要的独立 PR validation workflow
 - 与默认分支名称直接相关的少量配置或文档
@@ -160,9 +160,9 @@
 
 ### 旧 worktree 禁令迁移（单独确认项）
 
-适用于 mcpgateway 这类由早期模板初始化的项目。若发现旧禁令，单独展示原文和精确替换差异，请用户确认将其中 `delete branches or worktrees` 改为引用 [Task worktree lifecycle](../policies/git.md#task-worktree-lifecycle)。保留禁止未经授权 merge、force push 和清理用户改动的约束；本次 adoption 不授权 merge。不得把此项混入一般迁移授权，未确认时保留旧规则并报告待办，不执行清理。
+适用于 mcpgateway 这类由早期模板初始化的项目。若发现旧禁令，单独展示原文和精确替换差异，请用户确认将其中 `delete branches or worktrees` 改为引用 [Task worktree lifecycle](../policies/policy.md#task-worktree-lifecycle)。保留禁止未经授权 merge、force push 和清理用户改动的约束；本次 adoption 不授权 merge。不得把此项混入一般迁移授权，未确认时保留旧规则并报告待办，不执行清理。
 
-目标项目应引用 `.agent/policies/git.md#task-worktree-lifecycle`。同时确认目标政策已含新章节；缺失时把引入新章节的差异列入同一确认项，保留其余项目定制内容，不留下悬空引用。已 bootstrap 的项目可在独立迁移 worktree 中、确认更新范围后运行工具的 `scripts/bootstrap.sh --target <MIGRATION_WORKTREE> --update`，更新仍匹配记录哈希的托管文件；不得把用户原 checkout 作为更新目标。有冲突则展示差异并人工合并，不用 `--force` 覆盖。Update 不代替本项确认，也不自动迁移自定义禁令。
+目标项目应引用 `.agent/policy.md#task-worktree-lifecycle`。同时确认目标政策已含新章节；缺失时把引入新章节的差异列入同一确认项，保留其余项目定制内容，不留下悬空引用。已 bootstrap 的项目可在独立迁移 worktree 中、确认更新范围后运行工具的 `scripts/bootstrap.sh --target <MIGRATION_WORKTREE> --update`，更新仍匹配记录哈希的托管文件；不得把用户原 checkout 作为更新目标。有冲突则展示差异并人工合并，不用 `--force` 覆盖。Update 不代替本项确认，也不自动迁移自定义禁令。
 
 若禁令位于自动生成的托管块（例如 `bmad:context`），定位并修改生成源头或在生成器刷新时更新，再验证输出；不要只改块里的那一行，否则下次刷新会恢复。生成源不明或无法更新时，保留并报告阻塞，不声称迁移完成。
 

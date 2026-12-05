@@ -1,4 +1,30 @@
-# Git and GitHub policy
+<!-- Managed by agent-project-bootstrap. `--update` replaces this file only while it matches a released version; put project rules in AGENTS.md. -->
+# Agent project policy
+
+## Core
+
+- Treat the project-root `AGENTS.md` as the cross-agent policy source.
+- Follow the user's current request and the project's verified state; do not invent missing repository, remote, or deployment context.
+- Inspect before editing, keep changes scoped, and preserve unrelated user work.
+- Verify changes in proportion to their risk before claiming completion.
+- Do not expose credentials, private data, or generated personal records.
+- Agent-specific instruction files may add harness guidance but must not duplicate or override cross-agent policy.
+
+## Workflow selection
+
+Workflow frameworks are explicit, mutually exclusive execution modes.
+
+- Known values are `none`, `github-workflow`, `superpowers`, and `bmad`.
+- A generic bootstrap request selects no active workflow. Guide the user to the terminal onboarding wizard; do not choose for them or recreate it as a chat questionnaire.
+- The wizard detects only `github-workflow`, `superpowers`, and `bmad`. Keep detected workflows without activating, reinstalling, or overwriting them. Detection is not permission to execute them.
+- If no known workflow is found, offer an explicit adopt-and-install choice for one known workflow or the skip option. Confirm the installation and later configuration write; neither runs workflow tasks. When artifacts exist but no active choice is recorded, the user may preserve activation state or explicitly adopt one installed pack. Never take the first detected pack as the active choice. Do not classify unknown/custom workflows; skipping does not disable their rules or remove instructions.
+- Installation and activation are separate decisions. Multiple packs may be installed by explicit request outside the wizard, but only one workflow may be active for a task. Bootstrap never activates multiple workflows together.
+- Activate a workflow only when the user explicitly opts in or `.agent/bootstrap.yml` records an explicit `workflow_id`. Without that file the active workflow is `none`. Component inventory alone is not activation.
+- If instructions request incompatible workflows, stop workflow execution and ask the user to choose one.
+- Selecting an active workflow is not permission to install components. Confirm project clients first, then obtain an explicit installation choice and scope. Ordinary Skills are always offered separately, even if a workflow or other Skills already exist; they are not a workflow mode. Reuse confirmed client targets without suppressing native scope/method prompts. A saved preference does not authorize a later install.
+- Superpowers is the managed pack for `superpowers`, not a general third-party Skill category. BMAD is the `bmad` workflow; its installation likewise does not start a BMAD workflow.
+- A selected workflow may not weaken `AGENTS.md`, safety constraints, or explicit user instructions.
+- Changing an existing active selection is a deliberate configuration change and should be reviewed like code; resuming onboarding must not silently replace it.
 
 ## Authority and authorization
 
@@ -36,6 +62,16 @@ If any required check fails or evidence is unavailable, preserve the worktree an
 After all checks pass, use `git worktree remove <path>` without `--force`, then `git branch -d <branch>`. If worktree removal fails, preserve the branch and report the failure; do not escalate to forced removal or direct directory deletion.
 
 Only if exact equality with `headRefOid` passed and `git branch -d` refuses because squash merging left the branch unrecognized as merged may the Agent use `git branch -D <branch>`. Before this fallback, verify the branch still has that exact HEAD and is not checked out in another worktree. Other deletion failures, a refusal caused by a rebase merge, or ancestry-only evidence do not authorize `-D`; preserve the branch and report why. Report the resources removed and any retained resources with their reasons.
+
+## Pull request merges
+
+Merging, enabling auto-merge, and updating a PR branch are remote writes: each needs explicit user authorization.
+
+- Before merging, confirm every check has finished and read the review conclusions and open threads. Resolve blocking findings first; a pending or skipped check is not a pass.
+- Enable auto-merge only when required status checks are effective on the target branch; without them GitHub merges immediately. Limit it to low-risk PRs that change only documentation, planning artifacts, or tests. Never enable it for infrastructure code (Terraform, Ansible, deployment configuration): run the real plan or `--check --diff`, report the result, and leave the merge to a person.
+- With strict required checks, auto-merge waits while the branch is behind the base branch and does not update it. Update with `gh pr update-branch` or the "Update branch" button, then let CI pass again.
+- A required check must report on every PR. Do not propose a check whose workflow filters `pull_request` by `paths`/`paths-ignore` or whose job a job-level `if` can skip; decide inside the job and report a result. Do not require third-party app checks, matrix jobs that can be skipped, or discovery helper jobs.
+- Deployment, release, and apply pipelines that write external systems are never PR validation or required checks.
 
 ## Decide by purpose, not by path or producer
 

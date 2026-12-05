@@ -53,7 +53,7 @@ class IgnoreTests(unittest.TestCase):
         return result.stdout
 
     def test_new_checkout_shared_assets_not_ignored_and_local_state_excluded(self):
-        self.bootstrap('--workflow', 'none', '--skip-skills', '--skip-understand-anything')
+        self.bootstrap('--workflow', 'none', '--skip-skills')
         assets = ['.claude/settings.json', '.claude/launch.json', '.claude/skills/my/SKILL.md',
                   '.claude/hooks/check.sh', '.claude/agents/reviewer.md', '.claude/commands/check.md',
                   '.agents/skills/my/SKILL.md', 'skills-lock.json', 'package-lock.json', 'uv.lock',
@@ -78,10 +78,11 @@ class IgnoreTests(unittest.TestCase):
         self.assertEqual(self.invoke()['changes'], [])
 
     def test_claude_preferences_protect_first_session_before_directory_exists(self):
-        self.bootstrap('--workflow', 'none', '--skip-skills', '--skip-understand-anything', '--agent', 'claude-code')
+        self.bootstrap('--workflow', 'none', '--skip-skills', '--agent', 'claude-code')
         self.assertFalse((self.project / '.claude').exists())
+        # A bare init records no preference; CLAUDE.md alone marks Claude Code.
+        self.assertFalse((self.project / '.agent/bootstrap.yml').exists())
         preview = self.invoke()
-        self.assertEqual(preview['facts']['project_agents'], ['claude-code'])
         self.invoke('--apply', '--expect', preview['token'])
         self.git('init', '-q')
         for name in ('.claude/settings.local.json', '.claude/.cc-writes/receipt.json',
@@ -91,7 +92,8 @@ class IgnoreTests(unittest.TestCase):
         self.assertFalse((self.project / '.claude').exists())
 
     def test_preference_change_invalidates_ignore_preview(self):
-        self.bootstrap('--workflow', 'none', '--skip-skills', '--skip-understand-anything', '--agent', 'claude-code')
+        # An adopted workflow makes bootstrap keep a record, including clients.
+        self.bootstrap('--workflow', 'github-workflow', '--ai-reviewer', 'none', '--skip-skills', '--agent', 'claude-code')
         preview = self.invoke()
         path = self.project / '.agent/bootstrap.yml'
         path.write_text(path.read_text().replace('["claude-code"]', '["codex"]'))
@@ -116,13 +118,9 @@ class IgnoreTests(unittest.TestCase):
         self.assertFalse((self.project / '.git').exists())
 
     def test_update_even_force_preserves_legacy_skills_until_explicit_migration(self):
-        self.bootstrap('--workflow', 'none', '--skip-skills', '--skip-understand-anything')
+        self.bootstrap('--workflow', 'none', '--skip-skills')
         legacy = '*\n!.gitignore\n'
         ignore = self.write('.agents/skills/.gitignore', legacy)
-        manifest = self.project / '.agent/bootstrap.yml'
-        text = manifest.read_text()
-        old_hash = hashlib.sha256((root / 'templates/skills.gitignore').read_bytes()).hexdigest()
-        manifest.write_text(text.replace(old_hash, hashlib.sha256(legacy.encode()).hexdigest()))
         self.write('.agents/skills/shared/SKILL.md')
         for flags in (('--update',), ('--update', '--force')):
             output = self.bootstrap(*flags)
@@ -156,9 +154,20 @@ class IgnoreTests(unittest.TestCase):
         self.assertEqual(agents.read_text(), '# Existing\nPreserve my process.\n')
         self.apply()
         self.assertTrue(agents.read_text().startswith('# Existing\nPreserve my process.\n'))
-        self.assertIn('.agent/policies/git.md', agents.read_text())
+        self.assertIn('.agent/policy.md', agents.read_text())
         self.assertIn('AGENTS.md', claude.read_text())
         self.assertEqual(self.invoke()['changes'], [])
+
+    def test_reference_to_a_missing_old_policy_is_not_accepted(self):
+        agents = self.write('AGENTS.md', '# Existing\nRead .agent/policies/git.md\n')
+        self.write('.agent/policy.md', 'Project policy\n')
+        self.apply()
+        self.assertIn('Read and follow `.agent/policy.md`', agents.read_text())
+        # While the old file still exists, its reference is enough.
+        legacy = self.write('AGENTS.md', '# Existing\nRead .agent/policies/git.md\n')
+        self.write('.agent/policies/git.md', 'Old policy\n')
+        self.assertFalse(any(change['path'] == 'AGENTS.md' for change in self.invoke()['changes']))
+        self.assertNotIn('.agent/policy.md', legacy.read_text())
 
     def test_symlink_policy_paths_rejected_without_writing_outside(self):
         outside = self.base / 'outside'
@@ -182,18 +191,6 @@ class IgnoreTests(unittest.TestCase):
         self.assertEqual(preview['facts']['portable_skill_links'], ['.claude/skills/example'])
         self.assertFalse(any('example' in warning for warning in preview['facts']['warnings']))
         self.assertFalse(any(change['path'] == '.claude/skills/example' for change in preview['changes']))
-
-    def test_runtime_link_only_exact_path_is_ignored(self):
-        target = '.agent/runtime/understand-anything/repo/understand-anything-plugin/skills/understand'
-        self.write(target + '/SKILL.md')
-        link = self.project / '.agents/skills/understand'
-        link.parent.mkdir(parents=True)
-        link.symlink_to('../../' + target)
-        self.write('.agents/skills/custom/SKILL.md')
-        self.apply()
-        self.git('init', '-q')
-        self.assertEqual(self.git('check-ignore', '.agents/skills/understand').returncode, 0)
-        self.assertEqual(self.git('check-ignore', '.agents/skills/custom/SKILL.md').returncode, 1)
 
     def test_tracked_local_files_reported_never_removed(self):
         self.git('init', '-q')

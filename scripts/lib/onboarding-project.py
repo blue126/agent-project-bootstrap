@@ -24,6 +24,11 @@ SOURCE = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("bootstrap_merge", SOURCE / "scripts/lib/merge-bootstrap-config.py")
 merger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merger)
+record_spec = importlib.util.spec_from_file_location("bootstrap_record", SOURCE / "scripts/lib/bootstrap-record.py")
+record = importlib.util.module_from_spec(record_spec)
+record_spec.loader.exec_module(record)
+# The current policy file, then the layout earlier versions wrote.
+POLICY_FILES = (".agent/policy.md", ".agent/policies/git.md")
 WORKFLOWS = {"github-workflow": "github-workflow", "superpowers": "using-superpowers", "bmad": "bmad-help"}
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\Z")
 HEADER = re.compile(r"^( *)([a-zA-Z_][a-zA-Z0-9_-]*):(?:[ \t]+(.*))?\r?\n?$")
@@ -181,7 +186,6 @@ def metadata(project, clients):
         "governance_reviewer": ("governance", "reviewer"),
         "governance_validation": ("governance", "validation"),
         "governance_auto_merge": ("governance", "auto_merge"),
-        "understand_anything": ("integrations", "understand_anything", "installation"),
         "superpowers": ("superpowers", "installation"),
         "superpowers_upstream": ("superpowers", "upstream"),
         "superpowers_tag": ("superpowers", "tag"),
@@ -232,10 +236,13 @@ def skill_names(project, root, only=None):
         try:
             resolved = path_in(project, relative, links=True).resolve()
             if resolved.is_relative_to(project / ".agent/runtime"):
-                ua = project / ".agent/runtime/understand-anything/repo/understand-anything-plugin/skills"
-                if not resolved.is_relative_to(ua):
+                # Links a removed Understand Anything install left behind are
+                # reported, not proposed for other clients or treated as unsafe.
+                legacy = project / ".agent/runtime/understand-anything"
+                if not resolved.is_relative_to(legacy):
                     raise ValueError(f"Unsupported runtime-backed skill: {root}/{entry.name}")
                 runtime.append(entry.name)
+                continue
             if text(project, relative, links=True).strip():
                 names.append(entry.name)
         except (OSError, ValueError, RuntimeError):
@@ -274,55 +281,6 @@ def installed_workflows(project, scans):
             if entry in names and (workflow != "bmad" or bmad_installed(project))]
 
 
-def ua_verified(project):
-    """Require the pinned HEAD, installer compatibility patch, and all project links."""
-    try:
-        integration = SOURCE / "integrations/understand-anything"
-        entries = mapping((integration / "integration.yml").read_text().splitlines(keepends=True))
-        pin = child(entries["known_good"], 2)
-        expected = scalar(pin["ref"])
-        installation = child(entries["installation"], 2)
-        runtime = path_in(project, scalar(installation["runtime_path"]))
-        skills_root = scalar(installation["skills_path"])
-        path_in(project, skills_root)
-        if not re.fullmatch(r"[0-9a-f]{40}", expected) or not runtime.is_dir():
-            return None
-        if not path_in(project, runtime.relative_to(project) / ".git").is_dir():
-            return None
-        facts = git_facts(runtime)
-        if not facts["initialized"] or facts["head"] != expected:
-            return None
-        patches = installation["local_patches"]
-        if (HEADER.fullmatch(patches[0])[3] or "").strip():
-            return None
-        required = [line for line in patches[1:] if line.strip() and not line.lstrip().startswith("#")]
-        if not required:
-            return None
-        for line in required:
-            match = re.fullmatch(r"    - (\S+)\s*", line)
-            if not match:
-                return None
-            patch = path_in(integration, match[1])
-            if not patch.is_file() or git(runtime, "apply", "--unidiff-zero", "--reverse", "--check", str(patch))[0] != 0:
-                return None
-        upstream = path_in(project, runtime.relative_to(project) / "understand-anything-plugin/skills")
-        names = [p.name for p in upstream.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()]
-        if not names or "understand" not in names:
-            return None
-        for name in names:
-            source = upstream / name
-            link = project / skills_root / name
-            expected_link = os.path.relpath(source, link.parent)
-            if not link.is_symlink() or os.readlink(link) != expected_link:
-                return None
-            if not text(project, link.relative_to(project) / "SKILL.md", links=True).strip():
-                return None
-        return {"installation": "install", "scope": "project", "upstream": scalar(entries["upstream"]),
-                "tag": scalar(pin["tag"]), "ref": expected}
-    except (OSError, ValueError, KeyError, RuntimeError):
-        return None
-
-
 def superpowers_contract():
     entries = mapping((SOURCE / "integrations/superpowers/integration.yml").read_text().splitlines(keepends=True))
     known = child(entries["known_good"], 2)
@@ -330,35 +288,20 @@ def superpowers_contract():
             "ref": scalar(known["ref"])}
 
 
+def configured(project):
+    """Whether bootstrap has set this project up, in this or an earlier layout."""
+    return any((project / relative).is_file() or (project / relative).is_symlink()
+               for relative in (*POLICY_FILES, ".agent/bootstrap.yml"))
+
+
 def save(project, clients, agents, workflow, expect, verified_superpowers_ref=None):
     lines, entries, current = snapshot(project, clients)
-    if not lines:
-        raise ValueError("Bootstrap configuration must exist before saving selections")
     if (current["config_sha256"] or "missing") != expect:
         raise ValueError("Bootstrap configuration changed; inspect again before saving")
-    roots = {record["project_path"] for record in clients.values()}
+    roots = {record_["project_path"] for record_ in clients.values()}
     scans = {root: skill_names(project, root) for root in roots}
     installed = installed_workflows(project, scans)
-    desired = [f"project_agents: {json.dumps(agents)}\n", f"workflow_id: {workflow}\n"]
-    components = []
-    ordinary = {p.name for p in (SOURCE / "skills").iterdir() if (p / "SKILL.md").is_file()}
-    if any(ordinary.intersection(scan[0]) for scan in scans.values()):
-        components.append("  curated_skills: install\n")
-    pack = workflow if workflow in installed else (installed[0] if len(installed) == 1 else None)
-    if pack:
-        components.append(f"  workflow_pack: {pack}\n")
-    if components:
-        if "components" in entries:
-            child(entries["components"], 2)
-        desired.extend(["components:\n", *components])
-    verified = ua_verified(project)
-    if verified:
-        if "integrations" in entries:
-            integrations = child(entries["integrations"], 2)
-            if "understand_anything" in integrations:
-                child(integrations["understand_anything"], 4)
-        desired.extend(["integrations:\n", "  understand_anything:\n"])
-        desired.extend(f"    {key}: {value}\n" for key, value in verified.items())
+    desired = [f"workflow_id: {workflow}\n", f"project_agents: {json.dumps(agents)}\n"]
     if verified_superpowers_ref is not None:
         contract = superpowers_contract()
         if verified_superpowers_ref != contract["ref"] or "superpowers" not in installed:
@@ -369,9 +312,14 @@ def save(project, clients, agents, workflow, expect, verified_superpowers_ref=No
         desired.append("  installation: install\n")
         desired.extend(f"  {key}: {contract[key]}\n" for key in ("upstream", "tag", "ref"))
     # Without explicit evidence from this run, preserve the existing Superpowers record.
-    output = "".join(merger.merge(lines, desired)).encode("utf-8")
+    merged = record.header(merger.merge(record.prune(lines), desired))
+    if not lines and not record.meaningful(merged):
+        # Nothing to hold that the project's files do not already show.
+        return {"saved": False, "config_sha256": None}
+    output = "".join(merged).encode("utf-8")
     path = path_in(project, ".agent/bootstrap.yml")
-    mode = stat.S_IMODE(path.stat().st_mode)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(prefix=".bootstrap-", dir=path.parent, delete=False) as stream:
@@ -381,7 +329,7 @@ def save(project, clients, agents, workflow, expect, verified_superpowers_ref=No
             stream.flush()
             os.fsync(stream.fileno())
         # Recheck immediately before atomic replacement; never overwrite a stale snapshot.
-        if snapshot(project, clients)[2]["config_sha256"] != expect:
+        if (snapshot(project, clients)[2]["config_sha256"] or "missing") != expect:
             raise ValueError("Bootstrap configuration changed; inspect again before saving")
         os.replace(temporary, path)
     finally:
@@ -408,14 +356,21 @@ def git_dependencies(project, relative):
 
 def readiness(project, clients, agents, workflow):
     issues, notes, results = [], [], []
-    policies = {"AGENTS.md", ".agent/policies/git.md", ".agent/bootstrap.yml", ".gitignore"}
-    critical = {relative: set() for relative in policies}
     recorded = snapshot(project, clients)[2]
     config_present = recorded["config_sha256"] is not None
-    if not config_present:
-        issues.append("Project .agent/bootstrap.yml is missing")
+    # Projects not yet migrated by --update keep the earlier policy layout.
+    def present(relative):
+        try:
+            return path_in(project, relative).is_file()
+        except (OSError, ValueError, RuntimeError):
+            return True  # Unsafe entries are selected so the check below reports them.
+    policy_file = next((relative for relative in POLICY_FILES if present(relative)), POLICY_FILES[0])
+    policies = {"AGENTS.md", policy_file, ".gitignore"}
+    if config_present:
+        policies.add(".agent/bootstrap.yml")
+    critical = {relative: set() for relative in policies}
     policy_ready = True
-    for relative, reference in [("AGENTS.md", ".agent/policies/git.md"), (".agent/policies/git.md", None)]:
+    for relative, reference in [("AGENTS.md", policy_file), (policy_file, None)]:
         try:
             content = text(project, relative)
             if not content.strip() or (reference and reference not in content):
@@ -433,11 +388,6 @@ def readiness(project, clients, agents, workflow):
             issues.append("CLAUDE.md must safely reference AGENTS.md")
             policy_ready = False
     scans = {}
-    ua_runtime = project / ".agent/runtime/understand-anything/repo"
-    ua_present = ua_runtime.exists() or ua_runtime.is_symlink()
-    ua_valid = ua_verified(project) if ua_present else None
-    if ua_present and not ua_valid:
-        issues.append("Present Understand Anything runtime is invalid: pinned HEAD, compatibility patch, or project links failed verification")
     for agent in agents:
         root = clients[agent]["project_path"]
         if root not in scans:
@@ -446,11 +396,11 @@ def readiness(project, clients, agents, workflow):
             except (OSError, ValueError, RuntimeError):
                 scans[root] = ([], [f"Unsafe skill directory: {root}"], [])
         names, errors, runtime = scans[root]
+        if runtime:
+            notes.append(f"{agent}: links left by the removed Understand Anything integration are ignored: {', '.join(runtime)}")
         for name in names:
-            # Verified managed runtimes/links are intentionally restored, not tracked.
-            if name not in runtime:
-                for relative in (f"{root}/{name}", f"{root}/{name}/SKILL.md"):
-                    critical.setdefault(relative, set()).add(agent)
+            for relative in (f"{root}/{name}", f"{root}/{name}/SKILL.md"):
+                critical.setdefault(relative, set()).add(agent)
         client_issues = [f"{agent}: {error}" for error in errors]
         adapter_issues = []
         if workflow != "none":
@@ -467,10 +417,6 @@ def readiness(project, clients, agents, workflow):
                     critical.setdefault(pointer, set()).add(agent)
                 except (OSError, ValueError, RuntimeError):
                     adapter_issues.append(f"{agent}: unsafe BMAD command pointer {pointer}")
-        if runtime:
-            notes.append(f"{agent}: runtime-backed skills found; session loading is unverified")
-            if not ua_valid:
-                client_issues.append(f"{agent}: Understand Anything runtime-backed skills are not verified")
         client_issues.extend(adapter_issues)
         issues.extend(client_issues)
         results.append({"id": agent, "path": root, "skills": names, "ready": not client_issues,
@@ -600,6 +546,7 @@ def main():
                     scans[root] = skill_names(project, root, only=WORKFLOWS.values())
             result["detected"] = [agent for agent, record in clients.items() if path_in(project, record["project_path"]).is_dir()]
             result["installed_workflows"] = installed_workflows(project, scans)
+            result["configured"] = configured(project)
         elif args.command == "metadata":
             result = metadata(project, clients)
         elif args.command == "links":

@@ -105,7 +105,11 @@ fi
 
 pending_project="${test_root}/pending-project"
 "${repo_root}/scripts/bootstrap.sh" \
-  --target "${pending_project}" --workflow none --skip-skills --skip-understand-anything >/dev/null
+  --target "${pending_project}" --workflow none --skip-skills >/dev/null
+# A bare init has no governance record; turning governance on creates it.
+[[ ! -e "${pending_project}/.agent/bootstrap.yml" && ! -e "${pending_project}/.agent/governance" ]]
+python3 "${repo_root}/scripts/lib/bootstrap-record.py" --project "${pending_project}" ensure-governance >/dev/null
+test -s "${pending_project}/.agent/governance/sensitive-paths.txt"
 if "${repo_root}/scripts/check-governance-readiness.sh" --project "${pending_project}" >/dev/null 2>&1; then
   echo "pending validation unexpectedly reported ready" >&2
   exit 1
@@ -113,19 +117,19 @@ fi
 
 missing_fields_project="${test_root}/missing-governance-fields"
 "${repo_root}/scripts/bootstrap.sh" \
-  --target "${missing_fields_project}" --workflow none --skip-skills --skip-understand-anything >/dev/null
+  --target "${missing_fields_project}" --workflow none --skip-skills >/dev/null
+python3 "${repo_root}/scripts/lib/bootstrap-record.py" --project "${missing_fields_project}" ensure-governance >/dev/null
 mkdir -p "${missing_fields_project}/.agent/validation"
 cp "${adapter_root}/adapter.json" "${missing_fields_project}/.agent/validation/adapter.json"
 sed -i.bak '/^  validation_adapter_sha256:/d' "${missing_fields_project}/.agent/bootstrap.yml"
 rm -f "${missing_fields_project}/.agent/bootstrap.yml.bak"
-if missing_fields_output="$("${repo_root}/scripts/configure-validation.sh" \
+# A record missing governance fields is completed with defaults, keeping
+# existing values, before validation is bound.
+"${repo_root}/scripts/configure-validation.sh" \
   --project "${missing_fields_project}" \
   --manifest .agent/validation/adapter.json \
-  --mode shadow 2>&1)"; then
-  echo "configure-validation unexpectedly accepted missing governance fields" >&2
-  exit 1
-fi
-grep -Fqx 'Bootstrap configuration predates the required governance fields; run bootstrap --update before configuring validation' <<<"${missing_fields_output}"
+  --mode shadow >/dev/null
+grep -q '^  validation_adapter_sha256: [0-9a-f]\{64\}$' "${missing_fields_project}/.agent/bootstrap.yml"
 
 mkdir -p "${pending_project}/.agent/validation"
 cp "${adapter_root}/adapter.json" "${pending_project}/.agent/validation/adapter.json"
@@ -133,7 +137,7 @@ cp "${adapter_root}/adapter.json" "${pending_project}/.agent/validation/adapter.
   --project "${pending_project}" \
   --manifest .agent/validation/adapter.json \
   --mode shadow >/dev/null
-grep -q '^schema_version: 5$' "${pending_project}/.agent/bootstrap.yml"
+grep -q '^schema_version: 6$' "${pending_project}/.agent/bootstrap.yml"
 "${repo_root}/scripts/check-governance-readiness.sh" --project "${pending_project}" >/dev/null
 
 echo "governance contract tests passed"

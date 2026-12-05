@@ -132,6 +132,8 @@ run_collaboration() {
       ci_require_safe_path "${directory}" || return 1
     done
     mkdir -p "${target_dir}/.agent/runtime/onboarding"
+    # Evidence is local run state; keep it out of Git without a broader rule.
+    [[ -e "${target_dir}/.agent/runtime/onboarding/.gitignore" ]] || printf '*\n' > "${target_dir}/.agent/runtime/onboarding/.gitignore"
     ci_file="$(mktemp "${target_dir}/.agent/runtime/onboarding/ci-evidence.XXXXXX")"
     printf '%s\n' "${ci_result}" > "${ci_file}"
     ci_verified=true
@@ -141,13 +143,32 @@ run_collaboration() {
       '审阅并发布真实项目检查后重新运行；不会把 workflow 文件本身当成通过。'
   fi
 
-  ui_section '自动审查'
-  if confirm '验证 PR 的自动审查反馈，或查看 Claude Auto Review 安装指引？'; then
+  ui_section 'AI 代码审查'
+  ui_text '可以让 Claude 或 ChatGPT（Codex）自动审查这个仓库的 PR。设置由你在对应产品里完成；向导只记录选择、给出指引并核实 PR 上的反馈。'
+  recorded_reviewer="$(python3 "${repo_root}/scripts/lib/bootstrap-record.py" --project "${target_dir}" read | jq -r '.ai_reviewer')" || recorded_reviewer=none
+  reviewer="$(choose --title '选择 PR 审查使用的 AI' \
+    --option claude 'Claude · Claude GitHub App（在 Claude Code 运行 /install-github-app）' \
+    --option codex 'ChatGPT · Codex 代码审查（在 Codex 设置中为仓库开启）' \
+    --option none '暂不使用 AI 审查' --selected "${recorded_reviewer}")" || return $?
+  if [[ "${reviewer}" != "${recorded_reviewer}" ]]; then
+    # Keep the clients confirmed this run, in case this creates the record.
+    reviewer_args=(--project "${target_dir}" write --ai-reviewer "${reviewer}")
+    [[ -z "${project_agents[*]:-}" ]] || reviewer_args+=(--agents "${project_agents[@]}")
+    python3 "${repo_root}/scripts/lib/bootstrap-record.py" "${reviewer_args[@]}" >/dev/null \
+      || ui_warning '审查选择未能写入 .agent/bootstrap.yml。'
+  fi
+  case "${reviewer}" in
+    claude) reviewer_guide='在此项目的 Claude Code 交互会话运行 /install-github-app，选择这个仓库并完成授权；之后新 PR 会收到 Claude 的审查。重跑后输入一个 PR 编号核实反馈。' ;;
+    codex) reviewer_guide='在 ChatGPT 打开 Codex 设置，连接 GitHub 并为这个仓库开启代码审查；在 PR 评论 @codex review 可手动请求审查。重跑后输入一个 PR 编号核实反馈。' ;;
+    *) reviewer_guide='' ;;
+  esac
+  if [[ -z "${reviewer_guide}" ]]; then
+    ui_note '本次不接入 AI 审查。'
+  else
     while :; do
-      ask 'PR 编号 [正整数，s 查看安装指引，b 暂不验证，q 退出]:'
+      ask 'PR 编号 [正整数核实反馈，s 查看设置指引，b 暂不验证，q 退出]:'
       case "${reply}" in
-        s|S)
-          pause_for_agent '在此项目的 Claude Code 交互会话运行 /install-github-app，核对仓库和授权，然后在实际 PR 上获得审查反馈。重跑后输入该 PR 编号核实反馈。' ;;
+        s|S) pause_for_agent "${reviewer_guide}" ;;
         b|B|'') ui_note '本次不验证审查反馈。'; break ;;
       esac
       if [[ ! "${reply}" =~ ^[1-9][0-9]*$ ]]; then
@@ -155,16 +176,16 @@ run_collaboration() {
         continue
       fi
       if check_evidence --kind review --repo "${remote_repo}" --pr "${reply}" --discover >/dev/null; then
-        ui_text '✓ 已核实该 PR 当前版本的 bot 审查反馈（仅验证集成，不是合并批准，也不证明特定 Claude App 身份）。'
+        ui_text '✓ 已核实该 PR 当前版本的 bot 审查反馈（仅验证集成，不是合并批准，也不证明是哪一个审查服务）。'
       else
         ui_warning '审查反馈尚未验证；请核对 PR、HEAD、工作区和集成状态。'
-        if confirm '查看人工安装/排查指引？'; then
-          pause_for_agent '检查目标 PR 的当前 HEAD 与 bot 反馈；需要 Claude Auto Review 时由用户运行 /install-github-app。不要把已有无关 bot 反馈当作 Claude 安装证明。'
+        if confirm '查看设置/排查指引？'; then
+          pause_for_agent "${reviewer_guide} 不要把已有的无关 bot 反馈当作安装证明。"
         fi
       fi
       break
     done
-  else ui_note '本次不接入自动审查。'; fi
+  fi
 
   if [[ "${ci_verified}" == true ]]; then
     ui_section '合并保护'

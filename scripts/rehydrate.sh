@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rebuild the local artifacts a bootstrapped project deliberately keeps out of
-# Git: integration runtimes under .agent/runtime and the Skill links in
-# .agents/skills. Run this after cloning a project onto a new machine.
+# List what a freshly cloned project still needs before agents can use it:
+# Skills and workflow packs that were installed but are not tracked in Git.
+# It never runs an installer itself; it prints the commands for a human
+# terminal. Run this after cloning a project onto a new machine.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target_dir="$(pwd)"
+# shellcheck disable=SC1091
+source "${repo_root}/scripts/lib/toolkit-source.sh"
 
 usage() {
   cat <<'EOF'
 Usage: scripts/rehydrate.sh [--target DIR]
 
-Reinstall the integrations recorded in a project's .agent/bootstrap.yml.
+Print the restore steps for Skills and workflow packs recorded in the
+project's skills-lock.json and optional .agent/bootstrap.yml.
 
   --target DIR   Project directory (default: current directory)
   -h, --help     Show this help
@@ -40,16 +44,15 @@ done
 
 [[ -d "${target_dir}" ]] || { echo "Target directory does not exist: ${target_dir}" >&2; exit 1; }
 target_dir="$(cd "${target_dir}" && pwd)"
-manifest="${target_dir}/.agent/bootstrap.yml"
-
-[[ -f "${manifest}" ]] || {
-  echo "No .agent/bootstrap.yml in ${target_dir}; nothing to rehydrate" >&2
+if [[ ! -f "${target_dir}/.agent/policy.md" && ! -f "${target_dir}/.agent/policies/git.md" &&
+      ! -f "${target_dir}/.agent/bootstrap.yml" ]]; then
+  echo "No .agent/policy.md or .agent/bootstrap.yml in ${target_dir}; this project was not bootstrapped" >&2
   exit 1
-}
+fi
 
 # All restoration selections come from the same read-only metadata parser.
 # Require the matching toolkit distribution; an older fallback could disagree.
-for helper in onboarding-project.py merge-bootstrap-config.py; do
+for helper in onboarding-project.py merge-bootstrap-config.py bootstrap-record.py; do
   [[ -f "${repo_root}/scripts/lib/${helper}" ]] || {
     echo "Missing shared metadata helper: ${helper}; restore the complete toolkit distribution" >&2
     exit 2
@@ -71,23 +74,20 @@ data = json.loads(result.stdout)
 # contents into the line-oriented shell transport. Unknown values stay on disk.
 print(data['workflow'])
 print(data['workflow_pack'] if data['workflow_pack'] in ('bmad', 'superpowers', 'github-workflow') else 'none')
-for field in ('curated_skills', 'understand_anything', 'superpowers'):
+for field in ('curated_skills', 'superpowers'):
     print('install' if data[field] == 'install' else 'skip')
 print('\n'.join(data['selected']))
 PY
 )"
 agents=()
-ua_agent_flags=()
 {
   IFS= read -r workflow
   IFS= read -r workflow_pack
   IFS= read -r curated_skills
-  IFS= read -r understand_anything
   IFS= read -r superpowers
   while IFS= read -r agent; do
     [[ -n "${agent}" ]] || continue
     agents+=("${agent}")
-    ua_agent_flags+=(--agent "${agent}")
   done
 } <<< "${restoration}"
 skills_agent_flags=()
@@ -98,13 +98,6 @@ fi
 echo "Project: ${target_dir}"
 echo "Recorded workflow: ${workflow:-unknown}"
 
-if [[ "${understand_anything}" == install ]]; then
-  echo "Reinstalling project-scoped Understand Anything..."
-  "${repo_root}/scripts/install-understand-anything.sh" --target "${target_dir}" ${ua_agent_flags[@]+"${ua_agent_flags[@]}"}
-else
-  echo "Understand Anything: not recorded as installed; skipping."
-fi
-
 # Never launch an interactive selector in an Agent-owned process. Quote every
 # argument for copy/paste into a human terminal, including unusual project paths.
 print_command() {
@@ -114,12 +107,64 @@ import sys
 print('  cd ' + shlex.quote(sys.argv[1]) + ' && ' + shlex.join(sys.argv[2:]))
 PY
 }
+# Distinct refs recorded in skills-lock.json for Skills from this toolkit's
+# GitHub repository, one per line. Local-path entries carry no ref.
+# shellcheck disable=SC2154  # toolkit_repository comes from toolkit-source.sh
+recorded_toolkit_refs() {
+  python3 -B - "${target_dir}/skills-lock.json" "${toolkit_repository}" <<'LOCK'
+import json
+import re
+import sys
+from pathlib import Path
+path, repository = Path(sys.argv[1]), sys.argv[2].lower()
+try:
+    data = json.loads(path.read_text())
+except (OSError, ValueError):
+    raise SystemExit(0)
+refs = set()
+def walk(node):
+    if isinstance(node, dict):
+        source = ' '.join(str(node.get(k, '')) for k in ('source', 'sourceUrl')).lower()
+        ref = node.get('ref')
+        if repository in source and isinstance(ref, str) and re.fullmatch(r'[0-9A-Za-z._-]+', ref):
+            refs.add(ref)
+        for value in node.values():
+            walk(value)
+    elif isinstance(node, list):
+        for value in node:
+            walk(value)
+walk(data)
+for ref in sorted(refs):
+    print(ref)
+LOCK
+}
 pending=false
+# skills-lock.json records Curated Skills installed from a release; older
+# projects recorded the choice in .agent/bootstrap.yml instead.
+if [[ -n "$(recorded_toolkit_refs)" ]]; then
+  curated_skills=install
+fi
 if [[ "${curated_skills}" == install ]]; then
   pending=true
   echo
   echo "Curated Skills restore pending. Run in your own terminal:"
-  print_command npx skills@1.5.23 add "${repo_root}" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+  # Restore the revision the project recorded, not whichever release is
+  # running now: skills-lock.json keeps the ref each Curated Skill came from.
+  recorded_refs=()
+  while IFS= read -r ref; do
+    [[ -z "${ref}" ]] || recorded_refs+=("${ref}")
+  done < <(recorded_toolkit_refs)
+  if [[ ${#recorded_refs[@]} -gt 0 ]]; then
+    for ref in "${recorded_refs[@]}"; do
+      # shellcheck disable=SC2154
+      print_command npx skills@1.5.23 add "https://github.com/${toolkit_repository}/tree/${ref}" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+    done
+  else
+    print_command npx skills@1.5.23 add "$(toolkit_skills_source)" ${skills_agent_flags[@]+"${skills_agent_flags[@]}"}
+    if [[ -n "${AGENT_BOOTSTRAP_COMMIT:-}" ]]; then
+      echo "  skills-lock.json records no revision for these Skills; this installs ${AGENT_BOOTSTRAP_VERSION:-the running release}, which may differ from the original."
+    fi
+  fi
 fi
 
 if [[ "${superpowers}" == install ]]; then

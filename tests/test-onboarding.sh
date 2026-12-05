@@ -2,6 +2,7 @@
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 -B - "${repo_root}" <<'PY'
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 
@@ -73,9 +75,12 @@ exec {shlex.quote(self.real_git)} "$@"
     def tty(self, answers, expected=0, extra=(), cwd=None, argv=None):
         master, slave = pty.openpty()
         invocation = ['bash', str(script), '--target', str(self.target), *extra] if argv is None else argv
+        # Make the PTY the controlling terminal, as in a real terminal session,
+        # so /dev/tty works for the curl | bash launcher.
         process = subprocess.Popen(invocation, cwd=cwd,
                                    stdin=slave, stdout=slave, stderr=slave, env=self.env,
-                                   start_new_session=True)
+                                   start_new_session=True,
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(slave)
         transcript, cursor = b'', 0
         deadline = time.monotonic() + 45
@@ -116,8 +121,7 @@ exec {shlex.quote(self.real_git)} "$@"
         else:
             result.append(('选择工作方式', workflow))
         if workflow != 'none': result.append(('进入所选工作流安装器', 'y'))
-        result += [('进入技能选择', skills), ('安装或补齐 Understand Anything', 'n'),
-                   ('建立或更新上述项目基础配置', policy)]
+        result += [('进入技能选择', skills), ('建立或更新上述项目基础配置', policy)]
         if policy == 'y':
             if ignore is not None: result.append(('应用以上忽略规则与政策引用差异', ignore))
             if not (self.target / '.git').exists(): result.append(('初始化本地 Git', git))
@@ -129,15 +133,16 @@ exec {shlex.quote(self.real_git)} "$@"
         return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
     def readme_toolkit_fixture(self, readme_name='README.md'):
-        # Simulate a downloaded candidate distribution, not a published release.
-        # This offline regression never fetches packages or runs native installers.
+        # Simulate the published release offline: a mock curl serves this
+        # checkout's install.sh, which runs a copied candidate distribution.
+        # This regression never fetches packages or runs native installers.
         source = Path(os.environ.get('BOOTSTRAP_JOURNEY_SOURCE', str(root))).resolve()
         translations = {
             'README.md': ('## Quick start: initialize a project', '## Only want to install Skills?',
                           ('target defaults to the current working directory',
-                           'toolkit directory and your project directory are different', 'already exists')),
+                           'You do not clone or keep the toolkit', 'already exists')),
             'README.zh-CN.md': ('## 快速开始：初始化项目', '## 只想安装 Skills？',
-                                ('默认目标就是当前工作目录', '工具目录和项目目录不是一回事', '已经存在')),
+                                ('默认目标就是当前工作目录', '不需要 clone 或保留工具仓库', '已存在')),
         }
         start_heading, skills_heading, explanations = translations[readme_name]
         readme = (source / readme_name).read_text()
@@ -150,35 +155,47 @@ exec {shlex.quote(self.real_git)} "$@"
         self.assertLess(readme.index(start_heading), readme.index(skills_heading))
         quickstart = readme.split(start_heading + '\n', 1)[1].split('\n## ', 1)[0]
         commands = re.findall(r'```bash\n(.*?)\n```', quickstart, re.S)
+        install_url = 'https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh'
         self.assertEqual(commands, [
-            'git clone https://github.com/blue126/agent-project-bootstrap.git "$HOME/agent-project-bootstrap"',
             'mkdir "$HOME/my-agent-project"', 'cd "$HOME/my-agent-project"',
-            'cd "/path/to/your/project"', '"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"'])
+            'cd "/path/to/your/project"', f'curl -fsSL {install_url} | bash'])
         for explanation in explanations:
             self.assertIn(explanation, quickstart)
-        self.toolkit = self.base / 'agent-project-bootstrap'
+        self.toolkit = self.base / 'release'
         self.toolkit.mkdir()
-        # Keep a separate toolkit Git repository, as a clone would have. No
-        # commits or remote operations are needed for this acquisition fixture.
-        subprocess.run(['git', 'init', '-q', str(self.toolkit)], env=self.env, check=True)
-        subprocess.run(['git', '-C', str(self.toolkit), 'remote', 'add', 'origin',
-                        'https://github.com/blue126/agent-project-bootstrap.git'], env=self.env, check=True)
-        for directory in ('scripts', 'templates', 'policies', 'skills', 'integrations'):
+        for directory in ('scripts', 'templates', 'policies', 'skills', 'integrations', 'releases'):
             shutil.copytree(source / directory, self.toolkit / directory,
                             ignore=shutil.ignore_patterns('__pycache__', '.venv', 'node_modules'))
-        for name in ('README.md', 'README.zh-CN.md', 'bootstrap-manifest.yml'):
+        for name in ('README.md', 'README.zh-CN.md', 'bootstrap-manifest.yml', 'install.sh'):
             shutil.copy2(source / name, self.toolkit / name)
-        launch = [arg.replace('$HOME', self.env['HOME']) for arg in shlex.split(commands[-1])]
-        self.assertEqual(launch, [str(self.toolkit / 'scripts/bootstrap.sh')])
-        self.assertNotIn('--target', launch)
+        self.mock('curl', f'''
+[[ "${{@: -1}}" == {shlex.quote(install_url)} ]] || {{ echo "unexpected curl: $*" >&2; exit 93; }}
+cat {shlex.quote(str(self.toolkit / 'install.sh'))}
+''')
+        # Simulate a published release: the unreleased template keeps these
+        # preset values when it runs from a local source.
+        self.release_commit = 'a' * 40
+        self.env.update(BOOTSTRAP_INTEGRATION_TESTING='1', AGENT_BOOTSTRAP_SOURCE=str(self.toolkit),
+                        AGENT_BOOTSTRAP_VERSION='v9.9.9', AGENT_BOOTSTRAP_COMMIT=self.release_commit)
+        launch = ['bash', '-c', commands[-1]]
+        self.assertNotIn('--target', commands[-1])
         return commands, launch
+
+    def assert_no_launcher_leftovers(self):
+        self.assertEqual(sorted(p.name for p in self.base.glob('agent-project-bootstrap.*')), [])
+        leaked = str(self.base / 'agent-project-bootstrap.')
+        for path in self.target.rglob('*'):
+            if path.is_symlink():
+                self.assertNotIn(leaked, os.readlink(path))
+            elif path.is_file() and '.git' not in path.parts:
+                self.assertNotIn(leaked.encode(), path.read_bytes(), str(path))
 
     def readme_newcomer_journey(self, readme_name):
         commands, launch = self.readme_toolkit_fixture(readme_name)
         # Run the README's actual mkdir/cd/start semantics against an isolated HOME.
-        mkdir_argv = [arg.replace('$HOME', self.env['HOME']) for arg in shlex.split(commands[1])]
+        mkdir_argv = [arg.replace('$HOME', self.env['HOME']) for arg in shlex.split(commands[0])]
         subprocess.run(mkdir_argv, env=self.env, check=True)
-        self.target = Path(shlex.split(commands[2])[1].replace('$HOME', self.env['HOME']))
+        self.target = Path(shlex.split(commands[1])[1].replace('$HOME', self.env['HOME']))
         self.env['MOCK_TARGET'] = str(self.target)
         toolkit_before = {str(p.relative_to(self.toolkit)): p.read_bytes()
                           for p in self.toolkit.rglob('*') if p.is_file()}
@@ -188,6 +205,9 @@ exec {shlex.quote(self.real_git)} "$@"
         self.assertIn('本地配置就绪，待客户端加载确认', text)
         self.assertIn('本次在本地完成', text)
         self.assertEqual([c['cwd'] for c in self.calls()], [str(self.target), str(self.target)])
+        release_source = f'https://github.com/blue126/agent-project-bootstrap/tree/{self.release_commit}'
+        self.assertEqual([c['argv'][:3] for c in self.calls()],
+                         [['skills@1.5.23', 'add', release_source]] * 2)
         self.assertTrue((self.target / '.claude/skills/github-workflow/SKILL.md').is_file())
         self.assertTrue((self.target / '.claude/skills/example/SKILL.md').is_file())
         self.assertTrue((self.target / '.git').is_dir())
@@ -195,9 +215,7 @@ exec {shlex.quote(self.real_git)} "$@"
         self.assertEqual(subprocess.check_output(['git', '-C', str(self.target), 'remote']), b'')
         self.assertEqual(subprocess.check_output(['git', '-C', str(self.target), 'ls-files']), b'')
         self.assertFalse((self.toolkit / '.agent').exists())
-        self.assertTrue((self.toolkit / '.git').is_dir())
-        self.assertEqual(subprocess.check_output(['git', '-C', str(self.toolkit), 'remote', 'get-url', 'origin']).strip(),
-                         b'https://github.com/blue126/agent-project-bootstrap.git')
+        self.assert_no_launcher_leftovers()
         self.assertEqual(toolkit_before, {str(p.relative_to(self.toolkit)): p.read_bytes()
                                          for p in self.toolkit.rglob('*') if p.is_file()})
 
@@ -218,6 +236,7 @@ exec {shlex.quote(self.real_git)} "$@"
                          b'https://github.com/acme/existing.git')
         self.assertFalse((self.target / 'remote-calls').exists())
         self.assertFalse((self.toolkit / '.agent').exists())
+        self.assert_no_launcher_leftovers()
 
     def test_readme_newcomer_download_to_current_directory_journey(self):
         self.readme_newcomer_journey('README.md')
@@ -235,7 +254,7 @@ exec {shlex.quote(self.real_git)} "$@"
         text = self.tty(self.answers(), cwd=self.base,
                         argv=[str(script), '--target', str(self.target)])
         self.assertIn(str(self.target), text)
-        self.assertTrue((self.target / '.agent/bootstrap.yml').is_file())
+        self.assertTrue((self.target / '.agent/policy.md').is_file())
         self.assertFalse((self.base / '.agent').exists())
 
     def test_local_completion_has_git_no_remote_no_commit_or_ci_skeleton(self):
@@ -248,7 +267,11 @@ exec {shlex.quote(self.real_git)} "$@"
         self.assertFalse((self.target / '.github/workflows/ci.yml').exists())
         self.assertNotEqual(subprocess.run(['git', '-C', str(self.target), 'rev-parse', '--verify', 'HEAD'], capture_output=True).returncode, 0)
         self.assertEqual(subprocess.check_output(['git', '-C', str(self.target), 'ls-files']), b'')
-        self.assertIn('project_agents: ["claude-code"]', (self.target / '.agent/bootstrap.yml').read_text())
+        # Workflow none leaves nothing to record: the bare file set only.
+        self.assertFalse((self.target / '.agent/bootstrap.yml').exists())
+        self.assertEqual(sorted(p.relative_to(self.target).as_posix() for p in self.target.rglob('*')
+                                if p.is_file() and '.git' not in p.parts),
+                         ['.agent/policy.md', '.gitignore', 'AGENTS.md', 'CLAUDE.md'])
         self.assertIn('未发现被现有规则忽略的已知项目资产候选', text)
         self.assertIn('未发现已被 Git 跟踪的已知本地状态', text)
         self.assertNotIn('当前被忽略的资产候选（含示例探针', text)
@@ -406,7 +429,7 @@ exec {shlex.quote(self.real_git)} "$@"
             entry.mkdir(parents=True)
             (entry / 'SKILL.md').write_text('Existing framework\n')
         self.tty(self.answers(known=True))
-        self.assertIn('workflow_id: none', (self.target / '.agent/bootstrap.yml').read_text())
+        self.assertFalse((self.target / '.agent/bootstrap.yml').exists(), 'Detection must not record a workflow')
         self.assertEqual(self.calls(), [])
 
     def test_fresh_bmad_blocks_legacy_entries_and_external_command_root(self):
@@ -462,10 +485,12 @@ exec {shlex.quote(self.real_git)} "$@"
             result = subprocess.run(['bash', str(script), '--target', str(self.target), '--update'],
                                     env=self.env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('workflow_id: none', config.read_text())
-            self.assertIn('  workflow_pack: superpowers', config.read_text())
-        self.tty(self.answers(known=True, ignore=None))
-        self.assertIn('  workflow_pack: superpowers', config.read_text())
+            # The inactive pack stays installed and unrecorded; it is detected, not activated.
+            self.assertFalse(config.exists())
+            self.assertTrue((entry / 'SKILL.md').is_file())
+        text = self.tty(self.answers(known=True, ignore=None))
+        self.assertIn('采用已安装的 superpowers', text)
+        self.assertFalse(config.exists())
 
     def test_optional_remote_menu_retains_retry_and_local_summary_precedes_it(self):
         answers = self.answers(collaboration='y') + [('GitHub 操作', ''), ('GitHub 操作', 'q')]
@@ -485,7 +510,10 @@ exec {shlex.quote(self.real_git)} "$@"
         workflow.parent.mkdir(parents=True)
         workflow.write_text('name: Project CI\\non: workflow_dispatch\\n')
         fixture_repo = self.base / 'fixture-toolkit'
-        (fixture_repo / 'scripts').mkdir(parents=True)
+        (fixture_repo / 'scripts/lib').mkdir(parents=True)
+        (fixture_repo / 'templates').mkdir()
+        for name in ('bootstrap-record.py', 'merge-bootstrap-config.py'):
+            shutil.copy2(root / 'scripts/lib' / name, fixture_repo / 'scripts/lib' / name)
         checker = fixture_repo / 'scripts/check-bootstrap-evidence.sh'
         checker.write_text('''#!/usr/bin/env bash
 set -eu
@@ -509,7 +537,8 @@ ui_section() { printf '%s\n' "$*"; }
 ui_text() { printf '%s\n' "$*"; }
 ui_note() { printf '%s\n' "$*"; }
 ui_warning() { printf '%s\n' "$*"; }
-confirm() { [[ "$1" == 验证\ PR* ]]; }
+confirm() { return 1; }
+choose() { printf 'claude\n'; }
 ask() { reply=12; }
 pause_for_agent() { exit 93; }
 run_collaboration
@@ -526,6 +555,7 @@ run_collaboration
             else:
                 self.assertIn('审查反馈尚未验证', result.stdout)
         self.assertIn('--kind review --repo acme/project --pr 12 --discover', calls.read_text())
+        self.assertIn('  ai_reviewer: claude\n', (self.target / '.agent/bootstrap.yml').read_text())
 
     def test_ci_skeleton_can_be_prepared_without_github_or_local_validation(self):
         text = self.tty(self.answers(git='n', collaboration='y')

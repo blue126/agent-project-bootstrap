@@ -28,7 +28,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y shellcheck
 
       - name: Lint shell scripts
-        run: shellcheck -S style scripts/*.sh scripts/lib/*.sh tests/*.sh
+        run: shellcheck -S style install.sh scripts/*.sh scripts/lib/*.sh tests/*.sh
 
   bootstrap-validation:
     name: bootstrap-validation (${{ matrix.os }})
@@ -47,7 +47,8 @@ jobs:
           persist-credentials: false
 
       - name: Validate shell syntax
-        run: bash -n scripts/*.sh scripts/lib/*.sh tests/*.sh
+        # `bash -n a b` parses only a; check every file on its own.
+        run: for file in install.sh scripts/*.sh scripts/lib/*.sh tests/*.sh; do bash -n "${file}"; done
 
       - name: Install ripgrep on Linux
         if: runner.os == 'Linux'

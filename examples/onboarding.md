@@ -2,18 +2,18 @@
 
 Bootstrap 的目标是让你获得客户端适配、工作方法、Skills、项目规则和本地 Git。它不会自动开始开发、提交代码，也不会启用任何强制检查。
 
-基础流程会写入一份**治理框架骨架**（`.agent/governance/sensitive-paths.txt` 与 `.agent/bootstrap.yml` 的 `governance` 段），但默认全部未激活——不拦截改动、不要求审查、不构成门禁。激活顺序是：真实 CI 在提交上跑通 → 配置 validation adapter → 重跑本命令设置 required checks。项目 `AGENTS.md` 的 **Governance scaffold** 一节记录了同一份说明，Agent 会在项目内读到它。
+基础流程只写入 `AGENTS.md`、`.agent/policy.md`，以及选了 Claude Code 时的 `CLAUDE.md`。`.agent/bootstrap.yml` 只在需要记录时出现：采用了某个工作流、选了 AI 审查、核实过 Superpowers 安装，或开启了治理。治理文件（`.agent/governance/sensitive-paths.txt` 与 `governance` 段）在开启治理后才写入，而且开启后默认也不拦截改动、不要求审查。激活顺序是：真实 CI 在提交上跑通 → 配置 validation adapter → 重跑本命令设置 required checks。
 
 本仓库是分发源码，看到目录不等于组件已安装到你的项目。
 
 ## 一个入口
 
-第一次从 GitHub 来到这里，还没有工具 checkout？先按 [README 快速开始](../README.zh-CN.md#快速开始初始化项目) 获取工具并进入自己的项目目录。工具仓库和目标项目是两个目录，不要在下载的工具仓库里误做初始化。
+第一次从 GitHub 来到这里？按 [README 快速开始](../README.zh-CN.md#快速开始初始化项目) 进入自己的项目目录即可；不需要 clone 工具仓库，启动器在临时目录运行固定版本并在退出时删除它。
 
 如果工具按 README 放在主目录，在 Terminal.app、iTerm 等普通终端进入**目标项目根目录**后运行：
 
 ```bash
-"$HOME/agent-project-bootstrap/scripts/bootstrap.sh"
+curl -fsSL https://github.com/blue126/agent-project-bootstrap/releases/latest/download/install.sh | bash
 ```
 
 默认目标就是当前目录，不必写 `--target "$PWD"`。先核对开场显示的实际项目路径再开始；只有要操作其他目录时才用 `--target DIR`。工具放在别处时，只调整启动脚本路径。
@@ -47,11 +47,9 @@ BMAD 6.12.0 没有 Universal tool ID。Claude Code、Codex、OpenCode 的输出�
 
 官方界面仍可能在不同安装调用中分别询问 scope 和 method，推荐 Project。当前固定 CLI 的 `add` 没有 `--project` 参数，不使用 `-y` 或 `--all` 强行消除提问。选择 Global 只代表原生安装器中的作用域选择，不证明项目目录中已有入口。
 
-Understand Anything 是可选能力：已有代码库（brownfield）更适合用它理解结构，空项目（greenfield）可以跳过。安装固定版本到 `.agent/runtime`，保留共享 canonical 链接，并为所选 Claude 客户端补入口；已有 runtime 也可以补缺失入口。不装全局插件，不自动分析；后续分析可能产生模型费用。
-
 ### 4. 项目规范与本地 Git
 
-确认必要的客户端/工作流项目偏好和政策；已有指令不覆盖。`.agent/policies/git.md` 通过项目 Agent 入口引用，指导后续初始化、暂存、提交和清理。
+确认必要的客户端/工作流项目偏好和政策；已有指令不覆盖。`.agent/policy.md` 通过项目 Agent 入口引用，指导后续初始化、暂存、提交和清理。
 
 - 共享 Skills、hooks、配置、锁文件、BMad 正式研究/需求/设计是待审阅的项目资产，不因隐藏或生成属性排除。
 - 个人覆盖、凭据、运行状态、缓存、worktree 留在本机。

@@ -28,7 +28,7 @@ class RehydrateTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copy2(root / 'scripts/rehydrate.sh', scripts)
         (scripts / 'lib').mkdir()
-        for name in ('onboarding-project.py', 'merge-bootstrap-config.py'):
+        for name in ('onboarding-project.py', 'merge-bootstrap-config.py', 'bootstrap-record.py', 'toolkit-source.sh'):
             shutil.copy2(root / 'scripts/lib' / name, scripts / 'lib' / name)
         shutil.copy2(root / 'bootstrap-manifest.yml', self.repo)
         self.target = self.base / "project 'quotes'; $(not-executed)"
@@ -80,13 +80,48 @@ class RehydrateTests(unittest.TestCase):
                 result.append(words[3:])
         return result
 
+    def restore_with_lock(self, lock, **env):
+        self.metadata(json.dumps(['codex']), curated='install')
+        if lock is not None:
+            (self.target / 'skills-lock.json').write_text(json.dumps(lock))
+        result = subprocess.run(['bash', str(self.repo / 'scripts/rehydrate.sh'), '--target', str(self.target)],
+                                env=dict(self.env, **env), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.base / 'npx.log').exists(), 'Must not execute native Skills installer')
+        return result
+
+    def test_recorded_skills_revision_is_restored_not_the_running_release(self):
+        recorded = 'b' * 40
+        lock = {'version': 1, 'skills': {
+            'github-workflow': {'source': 'blue126/agent-project-bootstrap',
+                                'sourceUrl': 'https://github.com/blue126/agent-project-bootstrap.git',
+                                'ref': recorded, 'sourceType': 'github'},
+            'thinking-toolkit': {'source': 'blue126/agent-project-bootstrap', 'ref': recorded},
+            'other': {'source': 'someone/else', 'ref': 'c' * 40},
+        }}
+        result = self.restore_with_lock(lock, AGENT_BOOTSTRAP_VERSION='v9.9.9', AGENT_BOOTSTRAP_COMMIT='d' * 40,
+                                        AGENT_BOOTSTRAP_EPHEMERAL='1')
+        commands = self.commands(result.stdout)
+        self.assertEqual(commands, [['npx', 'skills@1.5.23', 'add',
+                                     f'https://github.com/blue126/agent-project-bootstrap/tree/{recorded}',
+                                     '--agent', 'codex']])
+        self.assertNotIn('d' * 40, result.stdout)
+
+    def test_release_without_recorded_revision_warns_instead_of_guessing(self):
+        result = self.restore_with_lock(None, AGENT_BOOTSTRAP_VERSION='v9.9.9', AGENT_BOOTSTRAP_COMMIT='d' * 40,
+                                        AGENT_BOOTSTRAP_EPHEMERAL='1')
+        commands = self.commands(result.stdout)
+        self.assertEqual(commands[0][3], 'https://github.com/blue126/agent-project-bootstrap/tree/' + 'd' * 40)
+        self.assertNotIn(str(self.repo), result.stdout)
+        self.assertIn('records no revision', result.stdout)
+
     def test_multi_client_restore_is_safe_and_manual_work_stays_pending(self):
         selected = ['claude-code', 'codex', 'opencode']
         self.metadata(json.dumps(selected), curated='install', ua='install', superpowers='install')
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text()), ['--target', str(self.target),
-                         '--agent', 'claude-code', '--agent', 'codex', '--agent', 'opencode'])
+        # Understand Anything was removed; a legacy record of it starts nothing.
+        self.assertFalse(self.log.exists())
         commands = self.commands(result.stdout)
         self.assertEqual(len(commands), 2)
         for command in commands:
@@ -102,14 +137,13 @@ class RehydrateTests(unittest.TestCase):
         self.metadata(curated='install', ua='install')
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text()), ['--target', str(self.target)])
+        self.assertFalse(self.log.exists())
         self.assertNotIn('--agent', self.commands(result.stdout)[0])
 
     def test_universal_is_supported(self):
         self.metadata('["universal"] # selected explicitly', curated='install', ua='install')
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text())[-2:], ['--agent', 'universal'])
         self.assertEqual(self.commands(result.stdout)[0][-2:], ['--agent', 'universal'])
 
     def test_invalid_selection_fails_before_any_installer(self):
@@ -125,7 +159,7 @@ class RehydrateTests(unittest.TestCase):
 
     def test_missing_shared_helpers_fail_without_fallback(self):
         self.metadata('["codex"]', ua='install')
-        for name in ('onboarding-project.py', 'merge-bootstrap-config.py'):
+        for name in ('onboarding-project.py', 'merge-bootstrap-config.py', 'bootstrap-record.py'):
             helper = self.repo / 'scripts/lib' / name
             helper.unlink()
             result = self.run_restore()
@@ -141,7 +175,6 @@ class RehydrateTests(unittest.TestCase):
         manifest.write_text(manifest.read_text().replace(': ', ':\t'))
         result = self.run_restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.log.read_text())[-2:], ['--agent', 'claude-code'])
         self.assertEqual(len(self.commands(result.stdout)), 2)
         self.assertIn('Recorded workflow: superpowers', result.stdout)
 
@@ -187,9 +220,9 @@ class RehydrateTests(unittest.TestCase):
             result = self.run_restore()
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(self.log.exists())
-        manifest = self.metadata(ua='install')
-        manifest.write_text(manifest.read_text().replace('    installation: install\n',
-                            '    installation: install\n    installation: skip\n'))
+        manifest = self.metadata(superpowers='install')
+        manifest.write_text(manifest.read_text().replace('superpowers:\n  installation: install\n',
+                            'superpowers:\n  installation: install\n  installation: skip\n'))
         result = self.run_restore()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.log.exists())
@@ -197,7 +230,7 @@ class RehydrateTests(unittest.TestCase):
     def test_missing_metadata_reports_failure(self):
         result = self.run_restore()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('No .agent/bootstrap.yml', result.stderr)
+        self.assertIn('No .agent/policy.md or .agent/bootstrap.yml', result.stderr)
 
 
 unittest.main(verbosity=2)
